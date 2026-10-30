@@ -1,5 +1,7 @@
-# Journal 2 
-> Task Decomposition, Incorporating Feedback, First Implementations
+# Journal 2
+*Task Decomposition, Incorporating Feedback, First Implementations*
+
+[**Demo Video: Task C1 (implement scrapers)**](https://drive.google.com/drive/folders/1MCT14ldfRnEBWVo0R3iTWPZsgTYsDrK_?usp=sharing)
 
 ## Addressing Feedback
 I have no feedback from my mentor asking me to adjust my problem statement.
