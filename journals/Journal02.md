@@ -8,7 +8,7 @@ I have no feedback from my mentor asking me to adjust my problem statement.
 
 ## Project Decomposition
 
-I split my project into three phases: foundational architectural planning and exploration, MVP implementation, and post-MVP iterations. Architectural planning would help me keep my designs modular enough to conveniently iterate from my MVP to my post-MVP implementations.  It would also help me find compelling packages and tools to build the project earlier on.
+I split my project into three phases: foundational architectural planning and exploration, MVP implementation, and post-MVP iterations. Architectural planning would help me keep my designs modular enough to conveniently iterate from my MVP to my post-MVP implementations.  It would also help me find compelling packages and tools to build the project earlier on in the process.
 
 The minimum viable product implementation for my project would be planned in high fidelity during the architectural phase, and show proof-of-concept for the project's core functionalities. I have also defined more open-ended tasks for iterating post-MVP, which largely include brainstorming feasible extensions for the project as I build the MVP.  These ideation tasks help me explore and document  alternatives in parallel (eg two interface sketches) while avoiding building several major features at once. 
 
