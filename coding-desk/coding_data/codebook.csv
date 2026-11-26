@@ -1,4 +1,4 @@
-﻿column,type,choices,definition,applies_to,parent,hotkey
+﻿column,type,choices or range,definition,applies_to,parent,hotkey
 Framing,yes/no,,How the issue is packaged: which aspect is made salient (Entman 1993).,each note,,1
 Framing > Conflict / strategy,yes/no,,"Politics as a game or fight: who is winning, attacking, scheming, horse race.",each note,Framing,
 Framing > Threat to democracy,yes/no,,"Elections, rights or institutions portrayed as under attack or at risk of collapse.",each note,Framing,
@@ -46,13 +46,13 @@ Bridging,yes/no,,Depolarizing moves.,each note,,7
 Bridging > Acknowledges the other side,yes/no,,"Grants a point, shows empathy, or represents opponents fairly.",each note,Bridging,
 Bridging > Common ground / civility,yes/no,,Appeals to shared values or calls for respectful disagreement.,each note,Bridging,
 Speaker,pick one,Creator; Politician; News anchor or clip; Ordinary person; Voiceover; Unclear,Who is speaking at this moment.,each note,,
-Intensity,number,,"How strong the coded rhetoric is here, 1 (mild) to 5 (extreme).",each note,,
+Intensity,number,1 to 5,"How strong the coded rhetoric is here, 1 (mild) to 5 (extreme).",each note,,
 Key quote,text,,Verbatim words that justify the codes (from captions where possible).,each note,,
 Primary issue,pick one,Voting and election rules; Candidates and campaigns; Immigration; Economy; Democracy and institutions; Culture war; Non-political; Other,The main topic of the whole video.,whole video,,
 Creator type,pick one,Individual creator; News outlet; Politician or campaign; Advocacy group; Government; Other,Who made or posted the video.,whole video,,
 Apparent political lean,pick one,Left; Center-left; Center; Center-right; Right; Unclear,Lean the video itself expresses (not a guess about the person).,whole video,,
 Format,pick one,Talking head; News clip; Skit; Stitch or reaction; Street interview; Montage or slideshow; Other,Dominant production format.,whole video,,
-Overall polarization,number,,"Coder's overall judgment, 1 (bridging) to 5 (highly polarizing).",whole video,,
+Overall polarization,number,1 to 5,"Coder's overall judgment, 1 (bridging) to 5 (highly polarizing).",whole video,,
 Uses music,yes/no,,Music or a trending sound is part of the video,whole video,,
 AI-generated or AI voice,yes/no,,"Any sign that images, video or the voice were made with AI",whole video,,
 Emotional tone,pick one,Neutral; Humorous; Angry; Sad; Hopeful; Other,The overall emotional feel,whole video,,

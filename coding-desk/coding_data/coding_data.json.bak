@@ -517,7 +517,9 @@
    "name": "Intensity",
    "type": "number",
    "choices": [],
-   "definition": "How strong the coded rhetoric is here, 1 (mild) to 5 (extreme)."
+   "definition": "How strong the coded rhetoric is here, 1 (mild) to 5 (extreme).",
+   "min": 1.0,
+   "max": 5.0
   },
   {
    "id": "c_quote",
@@ -592,7 +594,9 @@
    "name": "Overall polarization",
    "type": "number",
    "choices": [],
-   "definition": "Coder's overall judgment, 1 (bridging) to 5 (highly polarizing)."
+   "definition": "Coder's overall judgment, 1 (bridging) to 5 (highly polarizing).",
+   "min": 1.0,
+   "max": 5.0
   },
   {
    "id": "p_music",

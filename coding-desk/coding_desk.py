@@ -648,7 +648,7 @@ def build_codebook() -> bytes:
     import io
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["column", "type", "choices", "definition", "applies_to", "parent", "hotkey"])
+    w.writerow(["column", "type", "choices or range", "definition", "applies_to", "parent", "hotkey"])
     label = {"bool": "yes/no", "text": "text", "number": "number", "choice": "pick one"}
     by_id, paths, _ = code_tables(state["columns"])
     for c in state["columns"]:
@@ -656,9 +656,11 @@ def build_codebook() -> bytes:
             parent = paths.get(c.get("parent") or "", "")
             w.writerow([paths[c["id"]], "yes/no", "", c.get("definition", ""), "each note", parent, c.get("hotkey") or ""])
         else:
-            w.writerow([c["name"], label[c["type"]], "; ".join(c.get("choices", [])), c.get("definition", ""), "each note", "", ""])
+            w.writerow([c["name"], label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
+                        c.get("definition", ""), "each note", "", ""])
     for c in state["properties"]:
-        w.writerow([c["name"], label[c["type"]], "; ".join(c.get("choices", [])), c.get("definition", ""), "whole video", "", ""])
+        w.writerow([c["name"], label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
+                    c.get("definition", ""), "whole video", "", ""])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
@@ -671,9 +673,13 @@ def clean_val(col, val):
     if col["type"] == "number":
         try:
             f = float(val)
-            return f if f == f and abs(f) < 1e15 else None
         except (TypeError, ValueError):
             return None
+        if f != f or abs(f) >= 1e15:
+            return None
+        if (col.get("min") is not None and f < col["min"]) or (col.get("max") is not None and f > col["max"]):
+            return None                                   # outside the range the codebook allows
+        return f
     s = str(val)[:2000]
     if col["type"] == "choice" and s not in col.get("choices", []):
         return None
@@ -699,6 +705,27 @@ def clean_note(body, existing=None):
     return note
 
 
+def _num_or_none(v):
+    try:
+        f = float(v)
+        return f if f == f and abs(f) < 1e15 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def number_range(c) -> str:
+    """'1 to 5', 'at least 0', 'at most 10', or '' for a number column."""
+    fmt = lambda x: str(int(x)) if float(x).is_integer() else str(x)
+    lo, hi = c.get("min"), c.get("max")
+    if lo is not None and hi is not None:
+        return f"{fmt(lo)} to {fmt(hi)}"
+    if lo is not None:
+        return f"at least {fmt(lo)}"
+    if hi is not None:
+        return f"at most {fmt(hi)}"
+    return ""
+
+
 def clean_columns(raw, prefix="c"):
     out, ids = [], set()
     for c in raw[:200]:
@@ -713,6 +740,11 @@ def clean_columns(raw, prefix="c"):
         choices = [str(x).strip()[:60] for x in (c.get("choices") or []) if str(x).strip()][:30]
         entry = {"id": cid, "name": name, "type": typ, "choices": choices if typ == "choice" else [],
                  "definition": str(c.get("definition", ""))[:500]}
+        if typ == "number":                               # optional allowed range, like 1 to 5
+            lo, hi = _num_or_none(c.get("min")), _num_or_none(c.get("max"))
+            if lo is not None and hi is not None and lo > hi:
+                lo, hi = hi, lo
+            entry["min"], entry["max"] = lo, hi
         if prefix == "c" and typ == "bool":
             color = str(c.get("color") or "")
             entry["parent"] = str(c.get("parent") or "")
@@ -794,7 +826,9 @@ INDEX_HTML = r'''<!doctype html>
   header { display:flex; gap:10px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
   header h1 { font-size:17px; margin:0 10px 0 0; letter-spacing:-.01em; }
   header .sp { flex:1; }
-  header .who { color:var(--muted); font-size:13px; }
+  header .who { color:var(--muted); font-size:13px; background:transparent; border-color:transparent; padding:5px 8px; }
+  header .who:hover { border-color:var(--line); background:var(--sunk); }
+  header .who .edit { color:var(--chan); font-weight:600; margin-left:4px; }
   .grid { display:grid; grid-template-columns:260px minmax(330px,430px) minmax(380px,1fr); gap:12px; padding:12px; min-height:0; }
   .grid.nolib { grid-template-columns:minmax(330px,430px) minmax(380px,1fr); }
   .grid.nolib #lib { display:none; }
@@ -852,7 +886,12 @@ INDEX_HTML = r'''<!doctype html>
   td { padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
   td.t button { font:13px var(--mono); padding:2px 7px; }
   td.n { min-width:160px; white-space:pre-wrap; word-break:break-word; }
-  td.c { text-align:center; color:var(--ok); font-weight:700; }
+  td.c { color:var(--ink); }
+  .rng { color:var(--muted); font-weight:400; font-size:11.5px; }
+  input.bad { border-color:var(--bad); outline:2px solid color-mix(in srgb,var(--bad) 35%,transparent); }
+  .colrow .range { display:flex; gap:6px; align-items:center; color:var(--muted); font-size:12.5px; }
+  .colrow .range input { width:70px; }
+  td.c.num { text-align:center; font-variant-numeric:tabular-nums; }
   tr.on td { background:color-mix(in srgb,var(--mark) 10%,transparent); }
   tr.now td { background:color-mix(in srgb,var(--mark) 9%,transparent); }
   tr.now td:first-child { box-shadow:inset 3px 0 0 var(--mark); }
@@ -891,7 +930,11 @@ INDEX_HTML = r'''<!doctype html>
   .dd .none { padding:8px 10px; color:var(--muted); font-size:13px; }
   .codes label.chk { border-left:4px solid var(--cc, var(--line)); }
   .codes label.chk:has(input:checked) { border-color:var(--cc, var(--mark)); background:color-mix(in srgb,var(--cc, var(--mark)) 16%,transparent); }
-  td.cc { white-space:normal; min-width:90px; }
+  td.cc { white-space:normal; min-width:150px; max-width:220px; }
+  .tags { display:flex; flex-wrap:wrap; gap:4px; }
+  .tag { --cc:#7a8794; display:inline-block; max-width:100%; font-size:12px; line-height:1.35; padding:2px 7px 2px 6px; border-radius:4px;
+         border-left:3px solid var(--cc); background:color-mix(in srgb,var(--cc) 13%,transparent); color:var(--ink); overflow-wrap:anywhere; }
+  .tag:hover { background:color-mix(in srgb,var(--cc) 24%,transparent); }
   .colrow.code { grid-template-columns:38px minmax(0,1.3fr) 124px auto; align-items:center; }
   .colrow.code .def { grid-column:1 / -1; }
   .colrow.code input[type=color] { width:34px; height:34px; padding:2px; border-radius:7px; cursor:pointer; background:var(--sunk); border:1px solid var(--line); }
@@ -975,7 +1018,7 @@ INDEX_HTML = r'''<!doctype html>
     <button id="btnPrev" class="codeonly" title="Previous video">&lsaquo;</button>
     <button id="btnNext" class="codeonly" title="Next video">&rsaquo;</button>
     <span class="sp"></span>
-    <span class="who">Coding as <strong id="coder"></strong></span>
+    <button class="who" id="btnWho" type="button" title="Change who is coding (notes you add are signed with this name)">Coding as <strong id="coder"></strong> <span class="edit">Change</span></button>
     <details class="menu" id="dlMenu"><summary>Download</summary><div class="items">
       <button id="dlVideos" type="button">Videos (CSV)<small>One row per video: metadata, your properties, progress</small></button>
       <button id="dlNotes" type="button">Coded notes (CSV)<small>One row per note, with its codes</small></button>
@@ -1388,13 +1431,29 @@ function nextColor(list) { return PAL[list.filter(c => !c.parent).length % PAL.l
 
 /* ---------------- composer ---------------- */
 function resetPending() { S.pending = { t:null, vals:{}, editing:null }; $("note").value = ""; $("codeSearch").value = ""; ddHide(); fillComposer(); }
+/* number fields can have a range (Codebook > Note fields / Video properties), like Intensity 1 to 5 */
+const fmtN = x => String(+x);
+function rangeText(c) {
+  if (c.type !== "number") return "";
+  const lo = c.min ?? null, hi = c.max ?? null;
+  return lo != null && hi != null ? fmtN(lo) + "\u2013" + fmtN(hi) : lo != null ? "\u2265 " + fmtN(lo) : hi != null ? "\u2264 " + fmtN(hi) : "";
+}
+const rangeHint = c => rangeText(c) ? ` <span class="rng">(${esc(rangeText(c))})</span>` : "";
+const rangeAttrs = c => (c.min != null ? `min="${c.min}" ` : "") + (c.max != null ? `max="${c.max}" ` : "") + (rangeText(c) ? `placeholder="${esc(rangeText(c))}"` : "");
+function inRange(el) {                  // a typed number outside the range is flagged, not saved
+  if (el.type !== "number" || el.value === "") { el.classList && el.classList.remove("bad"); return true; }
+  const n = Number(el.value), lo = el.min === "" ? -Infinity : Number(el.min), hi = el.max === "" ? Infinity : Number(el.max);
+  const ok = n >= lo && n <= hi; el.classList.toggle("bad", !ok);
+  if (!ok) toast("Use a number " + (isFinite(lo) && isFinite(hi) ? "from " + lo + " to " + hi : isFinite(lo) ? "of at least " + lo : "of at most " + hi));
+  return ok;
+}
 function renderComposer() {
   const byId = codeMap();
   $("quick").innerHTML = codes().filter(c => c.hotkey).sort((a, b) => a.hotkey - b.hotkey).map(c =>
     `<label class="chk" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId) + (c.definition ? " - " + c.definition : ""))}"><input type="checkbox" data-c="${c.id}"><span>${esc(c.name)}</span> <kbd>${c.hotkey}</kbd></label>`).join("");
   $("fields").innerHTML = fieldCols().map(c => {
     const tip = esc(c.definition || "");
-    if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}<input type="number" step="any" data-c="${c.id}"></label>`;
+    if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}${rangeHint(c)}<input type="number" step="any" ${rangeAttrs(c)} data-c="${c.id}"></label>`;
     if (c.type === "choice") return `<label class="fld" title="${tip}">${esc(c.name)}<select data-c="${c.id}"><option value=""></option>${c.choices.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>`;
     return `<label class="fld" title="${tip}">${esc(c.name)}<input type="text" data-c="${c.id}"></label>`;
   }).join("");
@@ -1438,7 +1497,7 @@ $("tsNow").onclick = () => { S.pending.t = v.currentTime; fillComposer(); };
 $("tsBack").onclick = () => { S.pending.t = Math.max(0, (S.pending.t ?? v.currentTime) - 2); fillComposer(); };
 function onCodeInput(e) {
   const id = e.target.dataset.c; if (!id) return;
-  const el = e.target; const val = el.type === "checkbox" ? (el.checked ? true : null) : el.value === "" ? null : (el.type === "number" ? Number(el.value) : el.value);
+  const el = e.target; if (!inRange(el)) return; const val = el.type === "checkbox" ? (el.checked ? true : null) : el.value === "" ? null : (el.type === "number" ? Number(el.value) : el.value);
   if (val == null) delete S.pending.vals[id]; else S.pending.vals[id] = val;
   renderApplied();
 }
@@ -1529,9 +1588,9 @@ function renderNotes() {
   if (!S.cur) { $("notesWrap").innerHTML = `<p class="empty">Choose a video from the list to start coding.</p>`; return; }
   if (!notes.length) { $("notesWrap").innerHTML = `<p class="empty">No notes yet. Play the video, then press <kbd>N</kbd> when something happens.</p>`; return; }
   const byId = codeMap(), fl = fieldCols();
-  const chips = n => codes().filter(c => n.vals[c.id] === true).map(c => `<span class="chip sm" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId))}"><span class="cdot"></span>${esc(c.name)}</span>`).join(" ");
-  const head = `<tr><th>Time</th><th>Note</th><th>Codes</th>${fl.map(c => `<th title="${esc(c.definition || c.name)}">${esc(c.name)}</th>`).join("")}<th></th></tr>`;
-  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
+  const chips = n => `<div class="tags">${codes().filter(c => n.vals[c.id] === true).map(c => `<span class="tag" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId))}">${esc(c.name)}</span>`).join("")}</div>`;
+  const head = `<tr><th>Time</th><th>Note</th><th>Codes</th>${fl.map(c => `<th title="${esc(c.definition || c.name)}">${esc(c.name)}${rangeText(c) ? ` <small class="rng">${esc(rangeText(c))}</small>` : ""}</th>`).join("")}<th></th></tr>`;
+  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c${c.type === "number" ? " num" : ""}">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
   $("notesWrap").innerHTML = `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
   fillComposer(); highlightNow();
 }
@@ -1560,13 +1619,14 @@ $("transWrap").addEventListener("click", e => {
 function propControl(c) {
   const val = ((S.cur && S.cur.props) || {})[c.id], tip = esc(c.definition || "");
   if (c.type === "bool") return `<label class="chk" title="${tip}"><input type="checkbox" data-p="${c.id}" ${val === true ? "checked" : ""}><span>${esc(c.name)}</span></label>`;
-  if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}<input type="number" step="any" data-p="${c.id}" value="${val == null ? "" : esc(val)}"></label>`;
+  if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}${rangeHint(c)}<input type="number" step="any" ${rangeAttrs(c)} data-p="${c.id}" value="${val == null ? "" : esc(val)}"></label>`;
   if (c.type === "choice") return `<label class="fld" title="${tip}">${esc(c.name)}<select data-p="${c.id}"><option value=""></option>${c.choices.map(x => `<option ${val === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`;
   return `<label class="fld" title="${tip}">${esc(c.name)}<input type="text" data-p="${c.id}" value="${val == null ? "" : esc(val)}"></label>`;
 }
 function collectProps() {
   const vals = {};
   document.querySelectorAll("#propBox [data-p]").forEach(el => {
+    if (!inRange(el)) return;
     const v = el.type === "checkbox" ? (el.checked ? true : null) : el.value === "" ? null : (el.type === "number" ? Number(el.value) : el.value);
     if (v != null) vals[el.dataset.p] = v;
   });
@@ -1648,6 +1708,7 @@ menuItem("dlBook", "/api/export-codebook", "codebook.csv");
 menuItem("dlAll", "/api/export-all", "coding_desk_export.zip");
 document.addEventListener("click", e => { if (!$("dlMenu").contains(e.target)) $("dlMenu").open = false; });
 function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = S.settings.coder_name || "(add your name in Settings)"; }
+$("btnWho").onclick = () => { $("btnSettings").click(); setTimeout(() => { $("sCoder").focus(); $("sCoder").select(); }, 50); };
 $("btnSettings").onclick = () => {
   const s = S.settings;
   $("sCoder").value = s.coder_name; $("sSeek").value = s.seek_step; $("sLib").value = s.library_path;
@@ -1687,7 +1748,8 @@ function renderCols() {
   $("colList").innerHTML = list.map((c, i) => `<div class="colrow" data-i="${i}">
     <input type="text" data-f="name" value="${esc(c.name)}" placeholder="${nm}">
     <select data-f="type">${types.map(t => `<option value="${t[0]}" ${c.type === t[0] ? "selected" : ""}>${t[1]}</option>`).join("")}</select>
-    <input type="text" data-f="choices" value="${esc((c.choices || []).join(", "))}" placeholder="Choices, separated by commas" ${c.type === "choice" ? "" : "disabled"}>
+    ${c.type === "number" ? `<div class="range" title="Leave a box empty for no limit">From <input type="number" step="any" data-f="min" value="${c.min ?? ""}" placeholder="any"> to <input type="number" step="any" data-f="max" value="${c.max ?? ""}" placeholder="any"></div>`
+      : `<input type="text" data-f="choices" value="${esc((c.choices || []).join(", "))}" placeholder="Choices, separated by commas" ${c.type === "choice" ? "" : "disabled"}>`}
     <div class="btns"><button data-m="up" title="Move up">&uarr;</button><button data-m="down" title="Move down">&darr;</button><button data-m="del" title="Remove">&times;</button></div>
     <input class="def" type="text" data-f="definition" value="${esc(c.definition || "")}" placeholder="Definition: what counts as this? (shown as a tooltip while coding)">
   </div>`).join("") || `<p class="empty">Nothing here yet.</p>`;
@@ -1723,7 +1785,9 @@ $("colList").addEventListener("input", e => {
     return;
   }
   const row = e.target.closest(".colrow"), c = draft[kTab][+row.dataset.i];
-  if (f === "choices") c.choices = e.target.value.split(",").map(x => x.trim()).filter(Boolean); else c[f] = e.target.value;
+  if (f === "choices") c.choices = e.target.value.split(",").map(x => x.trim()).filter(Boolean);
+  else if (f === "min" || f === "max") c[f] = e.target.value === "" ? null : Number(e.target.value);
+  else c[f] = e.target.value;
   if (f === "type") renderCols();
 });
 $("colList").addEventListener("change", e => {          // color and hotkey: applied when you finish choosing
