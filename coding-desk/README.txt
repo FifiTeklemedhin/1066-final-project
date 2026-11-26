@@ -47,7 +47,9 @@ Your coding autosaves to coding_data/ (with a backup copy). It always keeps thre
   videos.csv       one row per video: its metadata, your video properties, memo, progress
   coded_notes.csv  one row per coded moment: timestamp, note and your codes
   codebook.csv     what every column means
-Join coded_notes.csv to videos.csv on the video_folder column. In coded_notes.csv a 'codes' column lists
+Join coded_notes.csv to videos.csv on the video_file column (not video_folder: a TikTok creator's videos
+share one folder). coded_notes.csv's coder column says who wrote each note; videos.csv's coders column lists
+everyone who coded that video, and properties_by who filled in its video properties. In coded_notes.csv a 'codes' column lists
 exactly what you picked, and each code has a 1/0 column (a sub-code also marks its parent unless you turn
 that off in Settings). The Download button in the app gets any of them, or all three in one zip.
 (Settings can also copy each video's info onto every note row if you want one flat sheet.)

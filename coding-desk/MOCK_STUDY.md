@@ -39,7 +39,8 @@ Video properties: primary issue, creator type, apparent political lean, format, 
 ## Where the data lives
 
 - `coding_data/coded_notes.csv`: one row per note (both coders; `coder` column), with a 1/0 column per code
-- `coding_data/videos.csv`: one row per video: metadata + Coder A's video properties
+- `coding_data/videos.csv`: one row per video: metadata + Coder A's video properties; `coders` lists who coded it.
+  Join the two CSVs on `video_file`
 - `coding_data/coding_data.json`: everything. For double-coded videos, Coder B's video properties and memo are under
   `videos[<key>].reliability["Coder B"]`, for agreement visualizations.
 

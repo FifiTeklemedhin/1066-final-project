@@ -708,7 +708,8 @@
     "p_format": "News clip",
     "p_polar": 3.0,
     "p_tone": "Hopeful"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/WTVRCBS6/2026-02-09_12-12-15/video.mp4": {
    "notes": [
@@ -793,7 +794,8 @@
     "p_format": "News clip",
     "p_polar": 2.0,
     "p_tone": "Neutral"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/DailyCallerVideo/2017-08-21_16-06-12/video.mp4": {
    "notes": [
@@ -871,7 +873,8 @@
     "p_format": "Other",
     "p_polar": 3.0,
     "p_tone": "Other"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/7540322525356999735/7710376716312644894.mp4": {
    "notes": [
@@ -943,7 +946,8 @@
     "p_polar": 2.0,
     "p_music": true,
     "p_tone": "Hopeful"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/7540322525356999735/7710650609921428766.mp4": {
    "notes": [
@@ -985,7 +989,8 @@
     "p_format": "News clip",
     "p_polar": 2.0,
     "p_tone": "Humorous"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/7540322525356999735/7711127254281047310.mp4": {
    "notes": [
@@ -1040,7 +1045,8 @@
     "p_polar": 2.0,
     "p_music": true,
     "p_tone": "Hopeful"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/7540322525356999735/7711405734793121038.mp4": {
    "notes": [
@@ -1246,7 +1252,8 @@
      "memo": "Official White House account reposts a Fox News segment with victims' families attacking Newsom for commuting death sentences; the caption adds 'extreme Democrat policies'. Strong partisan sorting and moral language, but a lot of the content is grieving victims and legal argument, so intensity is moderate-high. The 'lawsuit' and 'majority of cases need sign-off' lines are cited facts. AI-generated look on the skyline b-roll at ~58s is a tentative flag.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/6665748878039842822/7712185932228693278.mp4": {
    "notes": [
@@ -1329,7 +1336,8 @@
     "p_polar": 2.0,
     "p_music": true,
     "p_tone": "Humorous"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/6665748878039842822/7712247786053373214.mp4": {
    "notes": [
@@ -1481,7 +1489,8 @@
      "memo": "Washington Post news video on Abrego Garcia's departure to Spain, with on-screen text from the reporting and a closing clip of his lawyer. The lawyer's quotes are openly critical of the administration, but the outlet frames them as attributed statements, so intensity is low-moderate. Captions are partly missing/noisy in the middle (ambient audio, Spanish phrases), so I coded from the text overlays and frames there.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/6753565545351676934/7712252987334282527.mp4": {
    "notes": [
@@ -1629,7 +1638,8 @@
      "memo": "Left-leaning commentator reacts to a viral X post about the GTA 6 protagonist, using it to sort 'Trump supporters' as racist and unhealthy. Coded conservatively: the partisan label, the racism accusation and the closing insults are clear; the gaming topic itself is not political, so Primary issue is Culture war. No captions were missing.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/6753565545351676934/7712287514454658335.mp4": {
    "notes": [
@@ -1700,7 +1710,8 @@
     "p_format": "Talking head",
     "p_polar": 3.0,
     "p_tone": "Hopeful"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/7355934792421016622/7712308085284457759.mp4": {
    "notes": [
@@ -1824,7 +1835,8 @@
      "memo": "Fox News street-interview segment on whether people will talk politics at Thanksgiving, with a survey cited. Light and mostly neutral; interviewees mix avoidance and willingness to speak up. I treated the interviewees as mildly bridging only where they acknowledge dinner-table civility; no polarizing rhetoric coded.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/6753565545351676934/7712318311307971871.mp4": {
    "notes": [
@@ -1968,7 +1980,8 @@
      "memo": "Partisan creator relays a Bulwark report of ICE agents cruelly denying detained children a holiday meal. Mostly outrage and care/harm moralization; the other side is 'ICE agents', not named by party, so I did not use Partisan label. Source is named but the claim is second-hand.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/7540322525356999735/7712318355537022222.mp4": {
    "notes": [
@@ -2029,7 +2042,8 @@
     "p_polar": 4.0,
     "p_music": true,
     "p_tone": "Humorous"
-   }
+   },
+   "props_by": "Coder A"
   },
   "tiktok/6753565545351676934/7712445834297724191.mp4": {
    "notes": [
@@ -2101,7 +2115,8 @@
     "p_format": "Talking head",
     "p_polar": 3.0,
     "p_tone": "Other"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/BETNetworks/2026-09-17_14-22-13/video.mp4": {
    "notes": [
@@ -2154,7 +2169,8 @@
     "p_format": "Talking head",
     "p_polar": 1.0,
     "p_tone": "Hopeful"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/CNN/2016-12-01_15-05-28/video.mp4": {
    "notes": [
@@ -2232,7 +2248,8 @@
     "p_format": "News clip",
     "p_polar": 3.0,
     "p_tone": "Other"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/NBCNews/2020-11-06_01-13-47/video.mp4": {
    "notes": [
@@ -2326,7 +2343,8 @@
     "p_format": "News clip",
     "p_polar": 2.0,
     "p_tone": "Neutral"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/13WHAMTVNews/2026-03-27_16-19-01/video.mp4": {
    "notes": [
@@ -2438,7 +2456,8 @@
     "p_format": "News clip",
     "p_polar": 2.0,
     "p_tone": "Neutral"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/MNNNYC/2018-10-24_13-56-35/video.mp4": {
    "notes": [
@@ -2496,7 +2515,8 @@
     "p_polar": 4.0,
     "p_music": true,
     "p_tone": "Angry"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/KUTV2News/2026-01-31_05-15-04/video.mp4": {
    "notes": [
@@ -2664,7 +2684,8 @@
      "memo": "Local TV news package explaining the SAVE America Act with two experts and noting Sen. Lee's unanswered interview request. Balanced and sourced, with no polarizing rhetoric; the state-rights tension is presented neutrally.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/livenowfox/2017-07-25_23-25-34/video.mp4": {
    "notes": [
@@ -2728,7 +2749,8 @@
     "p_format": "News clip",
     "p_polar": 3.0,
     "p_tone": "Other"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/AssociatedPress/2026-11-04_11-00-09/video.mp4": {
    "notes": [
@@ -2844,7 +2866,8 @@
     "p_format": "Montage or slideshow",
     "p_polar": 3.0,
     "p_tone": "Hopeful"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/KGETNews/2026-09-23_00-31-22/video.mp4": {
    "notes": [
@@ -2908,7 +2931,8 @@
     "p_format": "News clip",
     "p_polar": 1.0,
     "p_tone": "Neutral"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/ALCHEMY4U/2026-02-06_00-26-29/video.mp4": {
    "notes": [
@@ -3024,7 +3048,8 @@
      "memo": "Short podcast-style clip of a creator addressing Democrats directly and accusing them of using immigration to stay in power, then backing the SAVE Act. The ending is an Opus Clip promo. Captions are choppy, so the last exchange is only partly clear.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/WION/2026-11-04_12-07-56/video.mp4": {
    "notes": [
@@ -3137,7 +3162,8 @@
     "p_polar": 2.0,
     "p_music": true,
     "p_tone": "Neutral"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/News4TucsonKVOA/2026-09-21_19-24-23/video.mp4": {
    "notes": [
@@ -3193,7 +3219,8 @@
     "p_format": "News clip",
     "p_polar": 1.0,
     "p_tone": "Neutral"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/AssociatedPress/2026-10-29_16-27-43/video.mp4": {
    "notes": [
@@ -3294,7 +3321,8 @@
     "p_format": "News clip",
     "p_polar": 4.0,
     "p_tone": "Angry"
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/USATODAY/2026-11-10_17-16-54/video.mp4": {
    "notes": [
@@ -3430,7 +3458,8 @@
      "memo": "Hallway press gaggle of AOC after the midterms, praising the incoming Democratic class as a mandate for change. Celebratory and forward-looking with little hostile rhetoric; part of the audio around 52-59s is missing from captions. Lean coded Left given content.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/48news/2026-02-02_23-37-51/video.mp4": {
    "notes": [
@@ -3599,7 +3628,8 @@
      "memo": "CNN-sourced clip of Sen. Schumer's floor speech against the SAVE Act. Strong moralized and alarmist language (Jim Crow 2.0) but partisan out-group is not named; the opponent is implied. Coded conservatively: no partisan label applied. Frames show a podium speech with no on-screen text.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   },
   "youtube/ABCNews/2026-11-04_11-19-50/video.mp4": {
    "notes": [
@@ -3783,7 +3813,8 @@
      "memo": "ABC News recap of historic firsts in the midterm results. Descriptive hard-news framing with some celebratory (hopeful) tone; the closing clip is a candidate's line distancing Congress from the executive. Captions are duplicated rolling auto-captions, which I read as single sentences. Little polarizing rhetoric beyond the candidate's closing line.",
      "done": true
     }
-   }
+   },
+   "props_by": "Coder A"
   }
  }
 }

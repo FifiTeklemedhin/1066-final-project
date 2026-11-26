@@ -498,7 +498,7 @@ def cell_value(col, val, settings):
 
 
 def fixed_headers():
-    return {"coder", "video_folder", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
+    return {"coder", "coders", "properties_by", "video_folder", "video_file", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
             "status", "notes_count"} | set(META_KEYS)
 
 
@@ -535,7 +535,7 @@ def unique_headers(cols, avoid=()):
 
 def build_export() -> bytes:
     """coded_notes.csv: one row per note, with its codes. The video's own details live in videos.csv and are
-    joined on video_folder. (With the 'repeat video info' setting on, they are also copied onto every row.)"""
+    joined on video_file. (With the 'repeat video info' setting on, they are also copied onto every row.)"""
     import io
     root = library_root()
     s, cols, props = state["settings"], state["columns"], state["properties"]
@@ -546,7 +546,7 @@ def build_export() -> bytes:
     w = csv.writer(buf)
     by_id, paths, anc = code_tables(cols)
     rollup = bool(s.get("rollup_codes", True))
-    head = ["coder", "video_folder"] + sel + pheads + ["timestamp", "timestamp_sec", "note", "codes"] \
+    head = ["coder", "video_file", "video_folder"] + sel + pheads + ["timestamp", "timestamp_sec", "note", "codes"] \
         + unique_headers(cols, avoid=pheads) + (["video_memo"] if flat else []) + ["noted_at"]
     w.writerow(head)
     for key in sorted(state["videos"]):
@@ -567,13 +567,13 @@ def build_export() -> bytes:
             pvals = [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
         memo = [v.get("memo", "")] if flat else []
         if not notes:
-            w.writerow([s.get("coder_name", ""), folder] + mvals + pvals + ["", "", "(no notes)", ""]
+            w.writerow([v.get("props_by", ""), key, folder] + mvals + pvals + ["", "", "(no notes)", ""]
                        + [cell_value(c, None, s) for c in cols] + memo + [""])
         for n in notes:
             vals = n.get("vals", {})
             direct, eff = applied_codes(vals, by_id, anc, rollup)
             listed = "; ".join(paths[c["id"]] for c in cols if c["id"] in direct)
-            w.writerow([n.get("coder") or s.get("coder_name", ""), folder] + mvals + pvals
+            w.writerow([n.get("coder") or s.get("coder_name", ""), key, folder] + mvals + pvals
                        + [fmt_clock(n.get("t", 0)), round(float(n.get("t", 0)), 2), n.get("text", ""), listed]
                        + [cell_value(c, (True if c["id"] in eff else None) if c["type"] == "bool" else vals.get(c["id"]), s) for c in cols]
                        + memo + [n.get("created", "")])
@@ -582,7 +582,9 @@ def build_export() -> bytes:
 
 def build_videos_export(max_videos=None):
     """videos.csv: one row per video in the library: its metadata, your video properties, memo, progress, and how
-    many of its notes carry each yes/no code. Join it to coded_notes.csv on video_folder."""
+    many of its notes carry each yes/no code. Join it to coded_notes.csv on video_file (unique per video;
+    video_folder is not, since TikTok keeps a creator's videos in one folder).
+    coders = everyone with notes on the video; properties_by = who last saved its video properties."""
     import io
     root = library_root()
     s, cols, props = state["settings"], state["columns"], state["properties"]
@@ -603,7 +605,7 @@ def build_videos_export(max_videos=None):
         tagged.append(name)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["coder", "video_folder"] + sel + prop_headers(props) + ["video_memo", "status", "notes_count"] + tagged)
+    w.writerow(["video_file", "video_folder", "coders"] + sel + prop_headers(props) + ["properties_by", "video_memo", "status", "notes_count"] + tagged)
     for key in keys:
         v = state["videos"].get(key, {})
         notes = v.get("notes", [])
@@ -613,10 +615,11 @@ def build_videos_export(max_videos=None):
             fm = {}
         status = "finished" if v.get("done") else ("in progress" if notes else "not started")
         vp = v.get("props", {})
-        w.writerow([s.get("coder_name", ""), str(Path(key).parent.as_posix())]
+        coders = sorted({n.get("coder") or "" for n in notes} - {""}, key=str.lower)
+        w.writerow([key, str(Path(key).parent.as_posix()), "; ".join(coders)]
                    + [fm.get(k, "") for k in sel]
                    + [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
-                   + [v.get("memo", ""), status, len(notes)]
+                   + [v.get("props_by", "") if vp else "", v.get("memo", ""), status, len(notes)]
                    + [sum(1 for n in notes if c["id"] in applied_codes(n.get("vals", {}), by_id, anc, rollup)[1]) for c in bools])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
@@ -627,8 +630,12 @@ videos.csv       One row per video: its metadata, your video properties, memo an
 coded_notes.csv  One row per coded moment (note): timestamp, note text and your codes.
 codebook.csv     What every column in your codes and video properties means.
 
-To combine them, join coded_notes.csv to videos.csv on the video_folder column
-(VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas).
+To combine them, join coded_notes.csv to videos.csv on the video_file column
+(VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas). Use video_file, not video_folder:
+a TikTok creator's videos share one folder.
+
+Who coded what: coded_notes.csv's coder column is the person who wrote each note. In videos.csv,
+coders lists everyone with notes on that video, and properties_by is who last saved its video properties.
 """
 
 
@@ -1197,7 +1204,7 @@ INDEX_HTML = r'''<!doctype html>
     <label><input type="checkbox" id="sPause"> Pause the video and capture the time when I start typing</label>
     <label><input type="checkbox" id="sResume"> Keep playing after I save a note</label>
     <label><input type="checkbox" id="sRollup"> Count a sub-code toward its parent code in the spreadsheets<small style="display:block;color:var(--muted)">On: coding "Dark humor" also marks "Humor" in the Humor column. Off: only the exact code you picked is marked.</small></label>
-    <label><input type="checkbox" id="sRepeat"> Also copy each video's metadata and properties onto every row of coded_notes.csv<small style="display:block;color:var(--muted)">Off by default: those live in videos.csv, and you join the two files on video_folder. Turn this on if you want one flat sheet.</small></label>
+    <label><input type="checkbox" id="sRepeat"> Also copy each video's metadata and properties onto every row of coded_notes.csv<small style="display:block;color:var(--muted)">Off by default: those live in videos.csv, and you join the two files on video_file. Turn this on if you want one flat sheet.</small></label>
   </div>
   <div class="df"><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
 </dialog>
@@ -2207,6 +2214,7 @@ class Handler(BaseHTTPRequestHandler):
                         if cv is not None:
                             vals[pid] = cv
                 v["props"] = vals
+                v["props_by"] = state["settings"].get("coder_name", "")      # who last saved this video's properties
                 save_state()
                 return self._json({"props": vals})
             if path == "/api/settings":
