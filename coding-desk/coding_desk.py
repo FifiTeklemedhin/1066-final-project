@@ -1302,12 +1302,11 @@ function visibleVideos() {
   return items;
 }
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function postedLine(x) {                 // HTML: "Nov 4, 2026 [YouTube] 11:19:50 UTC" (post times are in UTC)
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}:\d{2}))?/.exec(x.posted || "");
+function postedLine(x) {                 // HTML: "Nov 4, 2026 [YouTube]" (the exact post time is in the "This video" tab)
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(x.posted || "");
   const date = m ? `${MONTHS[+m[2] - 1]} ${+m[3]}, ${m[1]}` : "No post date";
   const cls = x.platform === "YouTube" ? "yt" : x.platform === "TikTok" ? "tt" : "";
-  return `<span>${esc(date)}</span>` + (x.platform ? `<span class="plat ${cls}">${esc(x.platform)}</span>` : "")
-    + (m && m[4] ? `<span>${m[4]} UTC</span>` : "");
+  return `<span>${esc(date)}</span>` + (x.platform ? `<span class="plat ${cls}">${esc(x.platform)}</span>` : "");
 }
 function renderLibrary() {
   if (!S.library.length) {
