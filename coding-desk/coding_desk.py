@@ -764,12 +764,14 @@ INDEX_HTML = r'''<!doctype html>
   :root {
     --bg:#e9edf1; --panel:#ffffff; --sunk:#f2f5f8; --ink:#141a21; --muted:#5b6774; --line:#d2d9e0;
     --mark:#d9480f; --mark-ink:#ffffff; --ok:#1c7a46; --bad:#b4412f; --stage:#0f1318;
+    --yt:#c4161c; --tt:#c2185b; --chan:#0b6e79; --prog:#9a6200;
     --mono: ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
     --sans:"Avenir Next","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#0d1115; --panel:#161c22; --sunk:#10151a; --ink:#e7edf3; --muted:#97a4b1; --line:#28323c;
-            --mark:#ff7a3d; --mark-ink:#1b0c04; --ok:#4cc486; --bad:#ef8a78; --stage:#05080b; }
+            --mark:#ff7a3d; --mark-ink:#1b0c04; --ok:#4cc486; --bad:#ef8a78; --stage:#05080b;
+            --yt:#ff6b6b; --tt:#f783ac; --chan:#4fc8d4; --prog:#f0b34a; }
   }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
@@ -803,12 +805,16 @@ INDEX_HTML = r'''<!doctype html>
   /* library */
   #lib .tools { padding:8px; border-bottom:1px solid var(--line); }
   .grp { padding:10px 12px 4px; font-weight:650; font-size:13px; color:var(--muted); }
-  .vid { display:grid; width:100%; text-align:left; border:0; border-radius:0; border-left:3px solid transparent; padding:7px 12px; background:transparent; gap:1px; }
+  .vid { display:grid; width:100%; text-align:left; border:0; border-bottom:1px solid var(--line); border-radius:0; border-left:3px solid transparent; padding:9px 12px; background:transparent; gap:2px; }
   .vid:hover { background:var(--sunk); }
   .vid.on { background:var(--sunk); border-left-color:var(--mark); }
-  .vid .vt { font:12.5px var(--mono); }
-  .vid .vd { color:var(--muted); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .vid .vn { font-size:12px; color:var(--ok); }
+  .vid .vtitle { font-size:13.5px; font-weight:600; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .vid .vch { font-size:12.5px; font-weight:600; color:var(--chan); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vid .vwhen { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; }
+  .plat { --pc:var(--muted); font-size:11px; font-weight:700; letter-spacing:.02em; color:var(--pc); border:1px solid color-mix(in srgb,var(--pc) 45%,transparent); background:color-mix(in srgb,var(--pc) 10%,transparent); border-radius:5px; padding:0 6px; line-height:1.55; }
+  .plat.yt { --pc:var(--yt); } .plat.tt { --pc:var(--tt); }
+  .vid .vn { --sc:var(--muted); justify-self:start; margin-top:3px; font-size:11.5px; font-weight:600; color:var(--sc); background:color-mix(in srgb,var(--sc) 12%,transparent); border-radius:99px; padding:1px 9px; }
+  .vid .vn.done { --sc:var(--ok); } .vid .vn.prog { --sc:var(--prog); }
   .empty { color:var(--muted); padding:14px; }
 
   /* stage */
@@ -1233,22 +1239,33 @@ function visibleVideos() {
   else if (F.sort === "collected") items.sort((a, b) => (b.scraped || "").localeCompare(a.scraped || ""));
   return items;
 }
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function postedLine(x) {                 // HTML: "Nov 4, 2026 [YouTube] 11:19:50 UTC" (post times are in UTC)
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}:\d{2}))?/.exec(x.posted || "");
+  const date = m ? `${MONTHS[+m[2] - 1]} ${+m[3]}, ${m[1]}` : "No post date";
+  const cls = x.platform === "YouTube" ? "yt" : x.platform === "TikTok" ? "tt" : "";
+  return `<span>${esc(date)}</span>` + (x.platform ? `<span class="plat ${cls}">${esc(x.platform)}</span>` : "")
+    + (m && m[4] ? `<span>${m[4]} UTC</span>` : "");
+}
 function renderLibrary() {
   if (!S.library.length) {
     $("libCount").textContent = "";
-    $("list").innerHTML = `<p class="empty">No videos found in <code>${esc(S.info.library_path)}</code>.<br><br>Collect some with TikTok Collector or YouTube Collector, or choose another folder in Settings.</p>`; return;
+    $("list").innerHTML = `<p class="empty">No videos found in <code>${esc(S.info.library_path)}</code>.<br><br>Collect some in the Collect tab, or choose another folder in Settings.</p>`; return;
   }
-  const items = visibleVideos(), grouped = F.sort === "creator";
+  const items = visibleVideos();
   const active = [F.plat, F.creator, F.from, F.to, F.status, F.prop].filter(Boolean).length;
   $("filtActive").textContent = active ? "(" + active + " active)" : "";
   $("libCount").textContent = items.length + " of " + S.library.length + " videos";
-  let html = "", last = null;
+  let html = "";
   for (const x of items) {
-    if (grouped && x.creator !== last) { html += `<div class="grp">@${esc(x.creator || "unknown")}</div>`; last = x.creator; }
     const on = S.cur && S.cur.key === x.key ? " on" : "";
-    const when = (x.platform ? x.platform + " \u00b7 " : "") + ((x.posted || "no date").slice(0, 16));
-    const who = grouped ? "" : "@" + (x.creator || "unknown") + " \u00b7 ";
-    html += `<button class="vid${on}" data-k="${esc(x.key)}"><span class="vt">${esc(when)}</span><span class="vd">${esc(who + x.description)}</span><span class="vn">${x.done ? "&#10003; coded &middot; " : ""}${x.notes} note${x.notes === 1 ? "" : "s"}</span></button>`;
+    const nn = `${x.notes} note${x.notes === 1 ? "" : "s"}`;
+    const [scls, status] = x.done ? ["done", "&#10003; Finished &middot; " + nn] : x.notes ? ["prog", "In progress &middot; " + nn] : ["", "Not started"];
+    html += `<button class="vid${on}" data-k="${esc(x.key)}" title="${esc(x.description)}">`
+      + `<span class="vtitle">${esc(x.description || "(no title)")}</span>`
+      + `<span class="vch">@${esc(x.creator || "unknown")}</span>`
+      + `<span class="vwhen">${postedLine(x)}</span>`
+      + `<span class="vn ${scls}">${status}</span></button>`;
   }
   $("list").innerHTML = html || `<p class="empty">No videos match these filters.</p>`;
 }
