@@ -43,6 +43,17 @@ Code tab
   Settings                  your name, what an empty box is saved as (0 / FALSE / no / blank, NA ...),
                             and, if you want, a different videos folder to code instead of the library
 
+Analyze tab
+  Charts of your coding, filtered by coder, platform, status and how many code levels to show:
+  Code frequencies         how widespread each code is (share of coded videos)
+  Compare groups           codes across platform, political lean, creator type, issue... as a heatmap
+  Co-occurrence            which codes are applied together (same note or same video), as counts or Jaccard
+  Code network             the same links drawn as a network; clusters suggest themes
+  Codeline                 where codes fall within videos, or every moment in one video by coder
+  Intercoder reliability   percent agreement and Cohen's kappa per code between two coders
+  Click any bar, cell, dot or link to read the coded segments behind it and jump to that moment.
+  Every view downloads its table as CSV. A parent code always counts its sub-codes.
+
 Your coding autosaves to coding_data/ (with a backup copy). It always keeps three spreadsheets up to date there:
   videos.csv       one row per video: its metadata, your video properties, memo, progress
   coded_notes.csv  one row per coded moment: timestamp, note and your codes

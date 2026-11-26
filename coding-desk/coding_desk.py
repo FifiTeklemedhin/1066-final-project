@@ -799,6 +799,7 @@ INDEX_HTML = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Coding Desk</title>
+<link rel="stylesheet" href="/web/analyze.css">
 <style>
   :root {
     --bg:#e9edf1; --panel:#ffffff; --sunk:#f2f5f8; --ink:#141a21; --muted:#5b6774; --line:#d2d9e0;
@@ -981,7 +982,7 @@ INDEX_HTML = r'''<!doctype html>
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; padding:2px; background:var(--sunk); }
   .seg button { border:0; background:transparent; padding:5px 14px; border-radius:6px; color:var(--muted); }
   .seg button.on { background:var(--panel); color:var(--ink); font-weight:650; box-shadow:0 1px 2px rgba(0,0,0,.12); }
-  body.collecting .codeonly { display:none !important; }
+  body.collecting .codeonly, body.analyzing .codeonly { display:none !important; }
   .collect { overflow:auto; min-height:0; padding:18px 16px 40px; }
   .collect .wrap { max-width:920px; margin:0 auto; display:grid; gap:14px; }
   .collect .intro { margin:0; color:var(--muted); max-width:70ch; }
@@ -1020,7 +1021,7 @@ INDEX_HTML = r'''<!doctype html>
 <div class="app">
   <header>
     <h1>Coding Desk</h1>
-    <div class="seg" role="tablist" aria-label="Mode"><button id="modeCollect" type="button" role="tab">Collect</button><button id="modeCode" type="button" role="tab" class="on">Code</button></div>
+    <div class="seg" role="tablist" aria-label="Mode"><button id="modeCollect" type="button" role="tab">Collect</button><button id="modeCode" type="button" role="tab" class="on">Code</button><button id="modeAnalyze" type="button" role="tab">Analyze</button></div>
     <button id="btnLib" class="codeonly" title="Show or hide the video list">Videos</button>
     <button id="btnPrev" class="codeonly" title="Previous video">&lsaquo;</button>
     <button id="btnNext" class="codeonly" title="Next video">&rsaquo;</button>
@@ -1105,6 +1106,8 @@ INDEX_HTML = r'''<!doctype html>
       </section>
     </div>
   </div>
+
+  <div class="analyze" id="analyze" hidden></div>
 
   <div class="grid" id="grid">
     <section class="card" id="lib">
@@ -1683,7 +1686,7 @@ document.querySelectorAll("#right .tab").forEach(b => b.addEventListener("click"
 
 /* ---------------- keyboard ---------------- */
 document.addEventListener("keydown", e => {
-  if (document.querySelector("dialog[open]") || document.body.classList.contains("collecting")) return;
+  if (document.querySelector("dialog[open]") || document.body.classList.contains("collecting") || document.body.classList.contains("analyzing")) return;
   const tag = (e.target.tagName || "").toLowerCase(), typing = tag === "textarea" || (tag === "input" && e.target.type !== "checkbox") || tag === "select";
   if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
     const c = S.columns.find(x => x.type === "bool" && x.hotkey === +e.code.slice(5));
@@ -1885,13 +1888,23 @@ $("sMeta").onclick = () => { $("dlgSettings").close(); openMetaDialog(false); };
 const C = { plat:"tiktok", seen:{}, active:{}, newVideos:false };
 const PLAT_NAME = { tiktok:"TikTok", youtube:"YouTube" };
 function setMode(m) {
-  const collecting = m === "collect";
-  document.body.classList.toggle("collecting", collecting);
-  $("collect").hidden = !collecting; $("grid").hidden = collecting;
-  $("modeCollect").classList.toggle("on", collecting); $("modeCode").classList.toggle("on", !collecting);
+  if (!["collect", "code", "analyze"].includes(m)) m = "code";
+  const collecting = m === "collect", analyzing = m === "analyze";
+  document.body.classList.toggle("collecting", collecting); document.body.classList.toggle("analyzing", analyzing);
+  $("collect").hidden = !collecting; $("analyze").hidden = !analyzing; $("grid").hidden = collecting || analyzing;
+  $("modeCollect").classList.toggle("on", collecting); $("modeAnalyze").classList.toggle("on", analyzing); $("modeCode").classList.toggle("on", m === "code");
   try { localStorage.setItem("cd_mode", m); } catch (e) {}
-  if (collecting) { if (!v.paused) v.pause(); renderCollectNotes(); collectPoll(); }
+  if (collecting || analyzing) { if (!v.paused) v.pause(); }
+  if (collecting) { renderCollectNotes(); collectPoll(); }
   else if (C.newVideos) { C.newVideos = false; $("cToCode").hidden = true; refreshLibrary(); }
+  if (analyzing && window.Analyze) Analyze.open();
+}
+$("modeAnalyze").onclick = () => setMode("analyze");
+/* open a video in the Code tab at a moment (used by the Analyze tab's drill-down) */
+async function openVideoAt(key, t) {
+  setMode("code"); await openVideo(key);
+  const go = () => { v.currentTime = Math.max(0, t - 0.5); highlightNow && highlightNow(); };
+  if (v.readyState >= 1) go(); else v.addEventListener("loadedmetadata", go, { once:true });
 }
 $("modeCollect").onclick = () => setMode("collect");
 $("modeCode").onclick = () => setMode("code");
@@ -2002,6 +2015,7 @@ setInterval(collectPoll, 2000);
   else if (!S.settings.coder_name) setTimeout(() => $("btnSettings").click(), 400);
 })();
 </script>
+<script src="/web/analyze.js"></script>
 </body>
 </html>
 '''
@@ -2088,6 +2102,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "bad host"}, 403)
         if u.path == "/":
             return self._send(200, INDEX_HTML.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
+        if u.path.startswith("/web/") and u.path[5:] in WEB_FILES:       # the page's own script and styles (no data)
+            return self._send(200, (WEB_DIR / u.path[5:]).read_bytes(), WEB_FILES[u.path[5:]])
         if not self._authed(q):
             return self._json({"error": "unauthorized"}, 403)
         if u.path == "/media":
@@ -2113,6 +2129,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "presets": META_PRESETS, "collect": collect_status()})
             if u.path == "/api/library":
                 return self._json({"videos": scan_library()})
+            if u.path == "/api/analysis":
+                return self._json(analysis_data())
             if u.path == "/api/video":
                 key = (q.get("v") or [""])[0]
                 p = resolve_video(key)
@@ -2241,6 +2259,45 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"settings": s, "library_path": str(root), "library_exists": root.is_dir(),
                                    "collect": collect_status()})
         return self._json({"error": "not found"}, 404)
+
+
+def analysis_data() -> dict:
+    """The Analyze tab's dataset: codebook, every video in the library (with its properties and length), and
+    every note (with the codes ticked on it). The browser does the counting, so filters are instant."""
+    root = library_root()
+    by_id, paths, anc = code_tables(state["columns"])
+    codes = []
+    for c in state["columns"]:
+        if c["type"] == "bool":
+            depth = len(anc.get(c["id"], []))
+            codes.append({"id": c["id"], "name": c["name"], "path": paths[c["id"]], "parent": c.get("parent") or "",
+                          "color": c.get("color") or "", "depth": depth, "ancestors": anc.get(c["id"], []),
+                          "definition": c.get("definition", "")})
+    fields = [{k: c.get(k) for k in ("id", "name", "type", "choices", "min", "max")} for c in state["columns"] if c["type"] != "bool"]
+    props = [{k: c.get(k) for k in ("id", "name", "type", "choices", "min", "max")} for c in state["properties"]]
+    videos, notes = [], []
+    for item in scan_library():
+        key = item["key"]
+        v = state["videos"].get(key, {})
+        try:
+            fm = full_meta(root / key, root)
+        except Exception:
+            fm = {}
+        rel = {name: r.get("props", {}) for name, r in (v.get("reliability") or {}).items()}
+        videos.append({"key": key, "platform": item["platform"], "creator": item["creator"], "title": item["description"],
+                       "posted": item["posted"], "duration": fm.get("duration_sec") or None, "done": bool(v.get("done")),
+                       "props": v.get("props", {}), "props_by": v.get("props_by", ""), "other_props": rel})
+        for n in v.get("notes", []):
+            vals = n.get("vals", {})
+            notes.append({"video": key, "id": n["id"], "coder": n.get("coder", ""), "t": n.get("t", 0), "text": n.get("text", ""),
+                          "codes": [cid for cid, val in vals.items() if val is True and cid in by_id],
+                          "fields": {k: val for k, val in vals.items() if k not in by_id}})
+    return {"codes": codes, "fields": fields, "properties": props, "videos": videos, "notes": notes,
+            "rollup": bool(state["settings"].get("rollup_codes", True))}
+
+
+WEB_DIR = ROOT / "web"
+WEB_FILES = {"analyze.js": "text/javascript; charset=utf-8", "analyze.css": "text/css; charset=utf-8"}
 
 
 def collect_status() -> dict:
