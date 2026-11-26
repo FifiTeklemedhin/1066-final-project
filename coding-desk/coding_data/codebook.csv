@@ -1,0 +1,9 @@
+﻿column,type,choices,definition,applies_to,parent,hotkey
+Theme 1,yes/no,,,each note,,1
+Theme 2,yes/no,,,each note,,2
+Theme 3,yes/no,,,each note,,3
+humor,yes/no,,,each note,,
+tone description,text,,"upset, annoyed but Kinda weird",each note,,
+Uses music,yes/no,,Music or a trending sound is part of the video,whole video,,
+AI-generated or AI voice,yes/no,,"Any sign that images, video or the voice were made with AI",whole video,,
+Emotional tone,pick one,Neutral; Humorous; Angry; Sad; Hopeful; Other,The overall emotional feel,whole video,,

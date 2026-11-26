@@ -9,14 +9,17 @@ __pycache__/
 *.log
 .env
 
-# Collected data (videos, comments, personal info) stays local
-**/downloads/
+# Collected videos stay local (too large for git); other collected data is tracked
+*.mp4
+*.webm
+*.mkv
+*.mov
+*.m4a
+*.part
+*.ytdl
+
+# Browser login cookies: never commit
 **/browser-profile/
-*/metadata.csv
-*/comments.csv
-*/comments_done.txt
-*/captions_done.txt
-coding-desk/coding_data/
 
 # Duplicate copy left from unzipping
 coding-desk/coding-desk/

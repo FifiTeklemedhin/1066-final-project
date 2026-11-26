@@ -1,0 +1,184 @@
+{
+ "settings": {
+  "coder_name": "Fifi",
+  "library_path": "/Users/fifi/Desktop/CS 1066/1066-final-project/tiktok-collector/downloads",
+  "empty_bool": "0",
+  "empty_number": "blank",
+  "empty_text": "blank",
+  "seek_step": 5.0,
+  "pause_on_typing": true,
+  "resume_after_save": true,
+  "metadata_fields": [
+   "platform",
+   "creator_handle",
+   "creator_name",
+   "title",
+   "description",
+   "hashtags",
+   "tags",
+   "category",
+   "language",
+   "url",
+   "video_id",
+   "posted_at",
+   "posted_date",
+   "posted_month",
+   "scraped_at",
+   "views",
+   "likes",
+   "comments_count",
+   "shares",
+   "saves",
+   "subscribers",
+   "duration_sec",
+   "sound"
+  ],
+  "setup_done": true,
+  "repeat_video_info": false,
+  "rollup_codes": true
+ },
+ "columns": [
+  {
+   "id": "c_theme1",
+   "name": "Theme 1",
+   "type": "bool",
+   "choices": [],
+   "definition": "",
+   "parent": "",
+   "color": "#d9480f",
+   "hotkey": 1
+  },
+  {
+   "id": "c_theme2",
+   "name": "Theme 2",
+   "type": "bool",
+   "choices": [],
+   "definition": "",
+   "parent": "",
+   "color": "#1971c2",
+   "hotkey": 2
+  },
+  {
+   "id": "c_theme3",
+   "name": "Theme 3",
+   "type": "bool",
+   "choices": [],
+   "definition": "",
+   "parent": "",
+   "color": "#2f9e44",
+   "hotkey": 3
+  },
+  {
+   "id": "c_011ebcb5",
+   "name": "humor",
+   "type": "bool",
+   "choices": [],
+   "definition": "",
+   "parent": "",
+   "color": "#9c36b5",
+   "hotkey": null
+  },
+  {
+   "id": "c_5ed5f48f",
+   "name": "tone description",
+   "type": "text",
+   "choices": [],
+   "definition": "upset, annoyed but Kinda weird"
+  }
+ ],
+ "properties": [
+  {
+   "id": "p_music",
+   "name": "Uses music",
+   "type": "bool",
+   "choices": [],
+   "definition": "Music or a trending sound is part of the video"
+  },
+  {
+   "id": "p_ai",
+   "name": "AI-generated or AI voice",
+   "type": "bool",
+   "choices": [],
+   "definition": "Any sign that images, video or the voice were made with AI"
+  },
+  {
+   "id": "p_tone",
+   "name": "Emotional tone",
+   "type": "choice",
+   "choices": [
+    "Neutral",
+    "Humorous",
+    "Angry",
+    "Sad",
+    "Hopeful",
+    "Other"
+   ],
+   "definition": "The overall emotional feel"
+  }
+ ],
+ "videos": {
+  "6794901038924923909/7627160009872379158.mp4": {
+   "notes": [
+    {
+     "id": "616974f3",
+     "created": "2026-10-16 15:11:21",
+     "coder": "Fifi",
+     "t": 5.13,
+     "text": "sfdjsaklfjdlsa",
+     "vals": {
+      "c_theme1": true,
+      "c_theme2": true
+     }
+    },
+    {
+     "id": "247d1844",
+     "created": "2026-10-16 15:11:36",
+     "coder": "Fifi",
+     "t": 5.13,
+     "text": "sdkfjsdklfjlskd",
+     "vals": {
+      "c_theme1": true,
+      "c_theme3": true
+     }
+    },
+    {
+     "id": "bdfa3bfc",
+     "created": "2026-11-12 17:45:28",
+     "coder": "Fifi",
+     "t": 14.2,
+     "text": "“sweet angels then why does the world feel so tense” - comment\" - mention of cynicsym",
+     "vals": {
+      "c_theme2": true
+     }
+    }
+   ],
+   "memo": "",
+   "done": false
+  },
+  "hannahglennhannahglenn/2026-04-10_15-56-23/video.mp4": {
+   "notes": [
+    {
+     "id": "bd28b0ee",
+     "created": "2026-10-16 15:35:26",
+     "coder": "Fifi",
+     "t": 1.33,
+     "text": "dasfjslkjflsdkjflsz",
+     "vals": {
+      "c_theme1": true,
+      "c_theme2": true
+     }
+    },
+    {
+     "id": "f4f9b17f",
+     "created": "2026-10-16 15:43:04",
+     "coder": "Fifi",
+     "t": 0.0,
+     "text": "dsfasfdasf",
+     "vals": {}
+    }
+   ],
+   "memo": "",
+   "done": false
+  }
+ }
+}
