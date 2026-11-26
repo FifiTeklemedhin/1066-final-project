@@ -1,0 +1,1898 @@
+#!/usr/bin/env python3
+"""
+Coding Desk - watch a video, pause, type a note, and it is coded into a spreadsheet.
+Choose which metadata (creator, dates, engagement...) comes with every note; change it any time.
+Describe each video as a whole with your own "video properties" (uses music? AI? emotional tone?).
+Codes form a tree (Humor > Dark humor), with colors, hotkeys and a type-to-search picker.
+Your work comes out as separate, joinable files: videos.csv (one row per video) and coded_notes.csv (one row per note).
+
+  * Press N (or just start typing) while a video plays: the video pauses and the
+    timestamp is captured automatically.
+  * Add your own coding columns (yes/no, text, number, pick-one) in the Codebook.
+  * Everything autosaves to ./coding_data/ . coding_export.csv is always up to date
+    and opens in Excel / Google Sheets.
+
+It reads the videos TikTok Collector saved (downloads/<creator>/<post time>/video.mp4),
+or any folder of videos you point it at in Settings.
+
+Safety: runs only on your own computer (127.0.0.1), needs a random per-launch token,
+refuses requests from other websites, and only serves video/caption files from the
+library folder. No internet access is used or needed. Pure Python, nothing to install.
+"""
+import csv
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("CD_PORT", "8766"))
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "coding_data"
+DATA_FILE = DATA_DIR / "coding_data.json"
+NOTES_FILE = DATA_DIR / "coded_notes.csv"
+CODEBOOK_FILE = DATA_DIR / "codebook.csv"
+VIDEOS_FILE = DATA_DIR / "videos.csv"
+OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")   # names used by earlier versions
+TOKEN = secrets.token_urlsafe(24)
+VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
+COL_TYPES = ("bool", "text", "number", "choice")
+CODE_PALETTE = ["#d9480f", "#1971c2", "#2f9e44", "#9c36b5", "#e8a900", "#0c8599", "#c2255c", "#5f3dc4", "#495057", "#a61e4d"]
+MAX_CODE_DEPTH = 4            # a code, its sub-code, its sub-sub-code, ...
+
+# Metadata a researcher can choose to see and to have added to every exported row.
+# (key, label, group, hint). Keys double as the CSV column names.
+META_CATALOG = [
+    ("platform", "Platform", "About the video", "TikTok or YouTube"),
+    ("creator_handle", "Creator handle", "About the video", "Like @name"),
+    ("creator_name", "Creator display name", "About the video", ""),
+    ("title", "Title or caption (short)", "About the video", "First 120 characters"),
+    ("description", "Full caption or description", "About the video", "Can be long"),
+    ("hashtags", "Hashtags", "About the video", "Found in the caption"),
+    ("tags", "YouTube tags", "About the video", "YouTube only"),
+    ("category", "YouTube category", "About the video", "YouTube only"),
+    ("language", "Language", "About the video", "Only when the platform reports one"),
+    ("url", "Link to the original", "About the video", ""),
+    ("video_id", "Video ID", "About the video", ""),
+    ("posted_at", "Posted: date and time (UTC)", "Dates", ""),
+    ("posted_date", "Posted: date only", "Dates", "Handy for sorting"),
+    ("posted_month", "Posted: year and month", "Dates", "Handy for comparing across time"),
+    ("scraped_at", "Date collected (scraped)", "Dates", "When the collector saved it"),
+    ("views", "Views", "Engagement", ""),
+    ("likes", "Likes", "Engagement", ""),
+    ("comments_count", "Comment count", "Engagement", ""),
+    ("shares", "Shares", "Engagement", "TikTok only"),
+    ("saves", "Saves", "Engagement", "TikTok only"),
+    ("subscribers", "Channel subscribers", "Engagement", "YouTube only"),
+    ("duration_sec", "Length (seconds)", "Format", ""),
+    ("sound", "Sound or music", "Format", "TikTok only"),
+]
+META_KEYS = [c[0] for c in META_CATALOG]
+META_PRESETS = {
+    "recommended": ["platform", "creator_handle", "posted_at", "scraped_at", "title", "hashtags", "views", "likes", "url"],
+    "minimal": ["platform", "creator_handle", "posted_at", "scraped_at"],
+    "everything": list(META_KEYS),
+}
+META_PRESETS = {name: [k for k in META_KEYS if k in set(keys)] for name, keys in META_PRESETS.items()}   # catalog order
+
+DEFAULT_SETTINGS = {
+    "coder_name": "",
+    "library_path": "",          # blank = auto-detect the collector's downloads folder
+    "empty_bool": "0",           # what an unticked yes/no column becomes: 0 | FALSE | no | blank
+    "empty_number": "blank",     # blank | 0
+    "empty_text": "blank",       # blank | NA
+    "seek_step": 5,              # seconds for the arrow keys
+    "pause_on_typing": True,     # start typing -> pause + capture the time
+    "resume_after_save": True,   # keep watching after you save a note
+    "metadata_fields": list(META_PRESETS["recommended"]),   # which metadata to show and export
+    "setup_done": False,         # False until the person has chosen their metadata (first-run screen)
+    "repeat_video_info": False,  # True = also copy each video's metadata + properties onto every note row (one flat sheet)
+    "rollup_codes": True,        # True = coding a sub-code (Dark humor) also counts toward its parent (Humor) in the exports
+}
+# Video properties: questions about the video as a whole (a "property sheet" for each video), unlike note codes
+# which tag a single moment. These three are starter examples; they can be edited or deleted.
+DEFAULT_PROPERTIES = [
+    {"id": "p_music", "name": "Uses music", "type": "bool", "choices": [], "definition": "Music or a trending sound is part of the video"},
+    {"id": "p_ai", "name": "AI-generated or AI voice", "type": "bool", "choices": [], "definition": "Any sign that images, video or the voice were made with AI"},
+    {"id": "p_tone", "name": "Emotional tone", "type": "choice", "choices": ["Neutral", "Humorous", "Angry", "Sad", "Hopeful", "Other"], "definition": "The overall emotional feel"},
+]
+DEFAULT_COLUMNS = [
+    {"id": "c_theme1", "name": "Theme 1", "type": "bool", "choices": [], "definition": "", "parent": "", "color": CODE_PALETTE[0], "hotkey": 1},
+    {"id": "c_theme2", "name": "Theme 2", "type": "bool", "choices": [], "definition": "", "parent": "", "color": CODE_PALETTE[1], "hotkey": 2},
+    {"id": "c_theme3", "name": "Theme 3", "type": "bool", "choices": [], "definition": "", "parent": "", "color": CODE_PALETTE[2], "hotkey": 3},
+]
+
+lock = threading.RLock()
+state = {}
+
+
+# ------------------------------------------------------------------ codes: a tree of yes/no columns
+def normalize_codes(cols: list) -> list:
+    """Bring older codebooks up to date: every yes/no column is a code with a parent, color and hotkey.
+    Older versions used Alt+1..9 for the first nine columns, so those become each code's hotkey."""
+    legacy = not any("hotkey" in c for c in cols if c.get("type") == "bool")
+    n_key, n_root = 0, 0
+    for c in cols:
+        if c.get("type") != "bool":
+            for k in ("parent", "color", "hotkey"):
+                c.pop(k, None)
+            continue
+        c.setdefault("parent", "")
+        if legacy:
+            n_key += 1
+            c["hotkey"] = n_key if n_key <= 9 else None
+        else:
+            c.setdefault("hotkey", None)
+        if not c["parent"]:
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", c.get("color") or ""):
+                c["color"] = CODE_PALETTE[n_root % len(CODE_PALETTE)]
+            n_root += 1
+        else:
+            c.setdefault("color", "")
+    return cols
+
+
+def code_tables(cols: list):
+    """(by_id, path_of, ancestors_of) for the yes/no codes. path_of['c_x'] is 'Humor > Dark humor'."""
+    by_id = {c["id"]: c for c in cols if c.get("type") == "bool"}
+    path_of, anc = {}, {}
+    for cid, c in by_id.items():
+        names, ids, cur, seen = [], [], c, set()
+        while cur is not None and cur["id"] not in seen:
+            seen.add(cur["id"])
+            names.append((cur.get("name") or "").strip() or "code")
+            ids.append(cur["id"])
+            cur = by_id.get(cur.get("parent") or "")
+        path_of[cid] = " > ".join(reversed(names))
+        anc[cid] = ids[1:]
+    return by_id, path_of, anc
+
+
+def applied_codes(vals: dict, by_id: dict, anc: dict, rollup: bool):
+    """(direct, effective): the codes ticked on a note, and those plus their ancestors when roll-up is on."""
+    direct = {cid for cid, v in (vals or {}).items() if v is True and cid in by_id}
+    eff = set(direct)
+    if rollup:
+        for cid in direct:
+            eff.update(anc.get(cid, []))
+    return direct, eff
+
+
+# ------------------------------------------------------------------ storage
+def load_state():
+    global state
+    DATA_DIR.mkdir(exist_ok=True)
+    data = {}
+    if DATA_FILE.exists():
+        try:
+            data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            bak = DATA_FILE.with_suffix(".json.bak")
+            if bak.exists():
+                data = json.loads(bak.read_text(encoding="utf-8"))
+    settings = dict(DEFAULT_SETTINGS)
+    settings.update(data.get("settings", {}))
+    chosen = set(map(str, settings.get("metadata_fields") or []))
+    settings["metadata_fields"] = [k for k in META_KEYS if k in chosen]
+    state = {
+        "settings": settings,
+        "columns": normalize_codes(data.get("columns") or json.loads(json.dumps(DEFAULT_COLUMNS))),
+        "properties": data["properties"] if "properties" in data else json.loads(json.dumps(DEFAULT_PROPERTIES)),
+        "videos": data.get("videos", {}),
+    }
+
+
+def save_state():
+    with lock:
+        DATA_DIR.mkdir(exist_ok=True)
+        tmp = DATA_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        if DATA_FILE.exists():
+            shutil.copy2(DATA_FILE, DATA_FILE.with_suffix(".json.bak"))
+        os.replace(tmp, DATA_FILE)
+        try:
+            NOTES_FILE.write_bytes(build_export())
+            CODEBOOK_FILE.write_bytes(build_codebook())
+            for old in OLD_EXPORTS:                          # earlier versions' files would now be stale copies
+                if old.exists():
+                    old.unlink()
+            vids = build_videos_export(max_videos=3000)       # skipped automatically for very large libraries
+            if vids is not None:
+                VIDEOS_FILE.write_bytes(vids)
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------------ library
+def library_root() -> Path:
+    s = (state["settings"].get("library_path") or "").strip()
+    if s:
+        return Path(s).expanduser()
+    for c in (ROOT / "downloads", ROOT.parent / "downloads", ROOT.parent / "tiktok-collector" / "downloads",
+              ROOT.parent / "youtube-collector" / "downloads"):
+        if c.is_dir():
+            return c
+    return ROOT / "downloads"
+
+
+_meta_cache = {}
+
+
+def _details(p: Path) -> dict:
+    d = p.parent / "details.json"
+    try:
+        key = (str(d), d.stat().st_mtime)
+        if key not in _meta_cache:
+            _meta_cache[key] = json.loads(d.read_text(encoding="utf-8"))
+        return _meta_cache[key]
+    except Exception:
+        return {}
+
+
+def detect_platform(info: dict) -> str:
+    ek = (str(info.get("extractor_key", "")) + " " + str(info.get("extractor", ""))).lower()
+    host = (urlparse(str(info.get("webpage_url", "") or "")).hostname or "").lower()
+    if "tiktok" in ek or "tiktok" in host:
+        return "TikTok"
+    if "youtube" in ek or "youtube" in host or host == "youtu.be":
+        return "YouTube"
+    return ""
+
+
+def local_to_utc(s: str) -> str:
+    """The collectors' metadata.csv records local time; show it in UTC like the post time."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.mktime(time.strptime(s[:19], "%Y-%m-%d %H:%M:%S"))))
+    except Exception:
+        return s
+
+
+_scrape_cache = {"key": None, "by_folder": {}, "by_id": {}}
+
+
+def scrape_index(root: Path):
+    """When each video was collected, read from the collector's metadata.csv (sits next to the downloads folder)."""
+    path = root.parent / "metadata.csv"
+    try:
+        key = (str(path), path.stat().st_mtime)
+    except OSError:
+        return {}, {}
+    if _scrape_cache["key"] != key:
+        by_folder, by_id = {}, {}
+        try:
+            with open(path, newline="", encoding="utf-8-sig") as f:
+                for r in csv.DictReader(f):
+                    ca = r.get("collected_at", "")
+                    if not ca or r.get("status", "ok") != "ok":
+                        continue
+                    if r.get("folder"):
+                        by_folder[Path(r["folder"]).as_posix()] = ca
+                    if r.get("id"):
+                        by_id.setdefault(r["id"], ca)
+        except Exception:
+            pass
+        _scrape_cache.update(key=key, by_folder=by_folder, by_id=by_id)
+    return _scrape_cache["by_folder"], _scrape_cache["by_id"]
+
+
+def scraped_for(p: Path, root: Path, info: dict) -> str:
+    """Date collected: the collector's own stamp if present, else its metadata.csv, else the file's date."""
+    if info.get("scraped_at"):
+        return str(info["scraped_at"])
+    by_folder, by_id = scrape_index(root)
+    try:
+        folder = p.parent.relative_to(root.parent).as_posix()
+    except ValueError:
+        folder = ""
+    ca = by_folder.get(folder) or by_id.get(str(info.get("id", "")))
+    if ca:
+        return local_to_utc(ca)
+    try:
+        mt = (p.parent / "details.json").stat().st_mtime
+    except OSError:
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            return ""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(mt))
+
+
+def meta_for(p: Path, root: Path) -> dict:
+    info = _details(p)
+    rel_parts = p.relative_to(root).parts
+    if detect_platform(info) == "YouTube":       # the handle (without @), like TikTok's, so lists group consistently
+        creator = str(info.get("uploader_id") or "").lstrip("@") or info.get("uploader") or ""
+    else:
+        creator = info.get("uploader") or ""
+    creator = creator or (rel_parts[0] if len(rel_parts) >= 3 else "")
+    ts = info.get("timestamp")
+    posted = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)) if ts else ""
+    if not posted and len(rel_parts) >= 3 and re.match(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", rel_parts[-2]):
+        posted = rel_parts[-2][:10] + " " + rel_parts[-2][11:19].replace("-", ":")
+    if str(info.get("extractor_key", "")).lower().startswith("youtube") and info.get("title"):
+        desc = info["title"]
+    else:
+        desc = info.get("description") or info.get("title") or p.stem
+    return {
+        "creator": creator, "posted": posted, "description": desc,
+        "id": str(info.get("id", "")), "url": info.get("webpage_url", ""),
+        "name": info.get("channel", ""),
+        "platform": detect_platform(info), "scraped": scraped_for(p, root, info),
+    }
+
+
+def full_meta(p: Path, root: Path) -> dict:
+    """Every catalog field for one video (blank when the platform doesn't provide it)."""
+    info, m = _details(p), meta_for(p, root)
+    platform = m["platform"]
+    desc = str(info.get("description") or "")
+    title = str(info.get("title") or desc)
+    rel_parts = p.relative_to(root).parts
+    if platform == "YouTube":
+        handle = info.get("uploader_id") or ""
+        name = info.get("uploader") or info.get("channel") or ""
+    else:
+        handle = info.get("uploader") or ""
+        name = info.get("channel") or ""
+    if not handle and len(rel_parts) >= 3:
+        handle = rel_parts[0]
+    if handle and not str(handle).startswith("@"):
+        handle = "@" + str(handle)
+    tags_in_text = re.findall(r"#([^\s#@.,!?;:()\"']+)", title + " " + desc)
+    sound = " - ".join(x for x in (str(info.get("track") or ""), ", ".join(info.get("artists") or []) or str(info.get("artist") or "")) if x)
+    yt = platform == "YouTube"
+    tt = platform == "TikTok"
+    out = {
+        "platform": platform, "creator_handle": handle, "creator_name": name,
+        "title": re.sub(r"\s+", " ", title).strip()[:120], "description": desc,
+        "hashtags": " ".join("#" + t for t in dict.fromkeys(tags_in_text)),
+        "tags": "; ".join(info.get("tags") or []) if yt else "",
+        "category": "; ".join(info.get("categories") or []) if yt else "",
+        "language": info.get("language") or "",
+        "url": info.get("webpage_url") or "", "video_id": str(info.get("id", "")),
+        "posted_at": m["posted"], "posted_date": m["posted"][:10], "posted_month": m["posted"][:7],
+        "scraped_at": m["scraped"],
+        "views": info.get("view_count"), "likes": info.get("like_count"), "comments_count": info.get("comment_count"),
+        "shares": info.get("repost_count") if tt else None, "saves": info.get("save_count") if tt else None,
+        "subscribers": info.get("channel_follower_count") if yt else None,
+        "duration_sec": info.get("duration"), "sound": sound if tt else "",
+    }
+    return {k: ("" if v is None else v) for k, v in out.items()}
+
+
+def scan_library() -> list:
+    root = library_root()
+    out = []
+    if not root.is_dir():
+        return out
+    n = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for fn in sorted(filenames):
+            if Path(fn).suffix.lower() in VIDEO_EXT:
+                p = Path(dirpath) / fn
+                rel = p.relative_to(root).as_posix()
+                m = meta_for(p, root)
+                v = state["videos"].get(rel, {})
+                out.append({"key": rel, "creator": m["creator"], "posted": m["posted"],
+                            "description": m["description"][:140], "notes": len(v.get("notes", [])),
+                            "done": bool(v.get("done")), "platform": m["platform"], "scraped": m["scraped"],
+                            "props": v.get("props", {})})
+                n += 1
+                if n > 20000:
+                    break
+    out.sort(key=lambda x: (x["creator"].lower(), x["posted"]), reverse=False)
+    return out
+
+
+def resolve_video(rel: str):
+    root = library_root().resolve()
+    try:
+        p = (root / rel).resolve()
+    except Exception:
+        return None
+    if p.is_file() and p.suffix.lower() in VIDEO_EXT and (root == p.parent or root in p.parents):
+        return p
+    return None
+
+
+def parse_captions(text: str) -> list:
+    cues, recent = [], []
+    rx = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})")
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n")):
+        lines = [l for l in block.split("\n") if l.strip()]
+        for i, l in enumerate(lines):
+            m = rx.search(l)
+            if not m:
+                continue
+            g = m.groups()
+            a = int(g[0] or 0) * 3600 + int(g[1]) * 60 + int(g[2]) + int(g[3]) / 1000
+            b = int(g[4] or 0) * 3600 + int(g[5]) * 60 + int(g[6]) + int(g[7]) / 1000
+            texts = [re.sub(r"<[^>]+>", "", x).strip() for x in lines[i + 1:]]
+            texts = [t for t in texts if t]
+            fresh = [t for t in texts if t not in recent]       # rolling captions repeat the previous line
+            recent = (recent + texts)[-3:]
+            txt = " ".join(fresh).strip()
+            if txt:
+                cues.append({"start": round(a, 2), "end": round(b, 2), "text": txt})
+            break
+        if len(cues) > 5000:
+            break
+    return cues
+
+
+def captions_for(p: Path) -> list:
+    files = sorted(p.parent.glob("*.vtt")) + sorted(p.parent.glob("*.srt"))
+    files.sort(key=lambda f: (not f.name.startswith("captions"), f.name))
+    for f in files:
+        try:
+            cues = parse_captions(f.read_text(encoding="utf-8", errors="replace"))
+            if cues:
+                return cues
+        except Exception:
+            pass
+    return []
+
+
+# ------------------------------------------------------------------ export
+def bool_strings(settings):
+    e = settings.get("empty_bool", "0")
+    return {"0": ("1", "0"), "FALSE": ("TRUE", "FALSE"), "no": ("yes", "no"), "blank": ("1", "")}.get(e, ("1", "0"))
+
+
+def fmt_clock(t):
+    tt = int(round(float(t) * 10))
+    m, s = divmod(tt, 600)
+    return f"{m}:{s / 10:04.1f}"
+
+
+def cell_value(col, val, settings):
+    yes, no = bool_strings(settings)
+    if col["type"] == "bool":
+        return yes if val is True else no
+    if col["type"] == "number":
+        if val is None or val == "":
+            return "0" if settings.get("empty_number") == "0" else ""
+        return str(int(val)) if float(val) == int(val) else str(val)
+    if val is None or val == "":
+        return "NA" if settings.get("empty_text") == "NA" else ""
+    return str(val)
+
+
+def fixed_headers():
+    return {"coder", "video_folder", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
+            "status", "notes_count"} | set(META_KEYS)
+
+
+def prop_headers(props, prefix=""):
+    """Column names for video properties. In the videos file they are plain; on the flat notes sheet they get a
+    'video_' prefix so they can't be confused with a note code of the same name."""
+    taken, out = {h.lower() for h in fixed_headers()}, []
+    for p in props:
+        base = prefix + ((p["name"] or "").strip() or "property")
+        name = base + "_prop" if base.lower() in taken else base
+        cand, n = name, 2
+        while cand.lower() in taken:
+            cand, n = f"{name}_{n}", n + 1
+        taken.add(cand.lower())
+        out.append(cand)
+    return out
+
+
+def unique_headers(cols, avoid=()):
+    """Column names for the coding columns. Yes/no codes use their full path ('Humor > Dark humor') so a sub-code
+    can never be confused with another code of the same name."""
+    _, paths, _ = code_tables(cols)
+    seen, out = {}, []
+    reserved = {h.lower() for h in fixed_headers()} | {h.lower() for h in avoid}
+    for c in cols:
+        base = (paths.get(c["id"]) if c["type"] == "bool" else c["name"]) or "column"
+        base = base.strip() or "column"
+        name = base + "_code" if base.lower() in reserved else base
+        n = seen.get(name.lower(), 0) + 1
+        seen[name.lower()] = n
+        out.append(name if n == 1 else f"{name}_{n}")
+    return out
+
+
+def build_export() -> bytes:
+    """coded_notes.csv: one row per note, with its codes. The video's own details live in videos.csv and are
+    joined on video_folder. (With the 'repeat video info' setting on, they are also copied onto every row.)"""
+    import io
+    root = library_root()
+    s, cols, props = state["settings"], state["columns"], state["properties"]
+    flat = bool(s.get("repeat_video_info"))
+    sel = [k for k in META_KEYS if k in set(s.get("metadata_fields", []))] if flat else []
+    pheads = prop_headers(props, "video_") if flat else []
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    by_id, paths, anc = code_tables(cols)
+    rollup = bool(s.get("rollup_codes", True))
+    head = ["coder", "video_folder"] + sel + pheads + ["timestamp", "timestamp_sec", "note", "codes"] \
+        + unique_headers(cols, avoid=pheads) + (["video_memo"] if flat else []) + ["noted_at"]
+    w.writerow(head)
+    for key in sorted(state["videos"]):
+        v = state["videos"][key]
+        notes = sorted(v.get("notes", []), key=lambda n: n.get("t", 0))
+        if not notes and not (flat and v.get("done")):
+            continue
+        folder = str(Path(key).parent.as_posix())
+        mvals, pvals = [], []
+        if flat:
+            p = root / key
+            try:
+                fm = full_meta(p, root) if p.exists() else {}
+            except Exception:
+                fm = {}
+            mvals = [fm.get(k, "") for k in sel]
+            vp = v.get("props", {})
+            pvals = [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
+        memo = [v.get("memo", "")] if flat else []
+        if not notes:
+            w.writerow([s.get("coder_name", ""), folder] + mvals + pvals + ["", "", "(no notes)", ""]
+                       + [cell_value(c, None, s) for c in cols] + memo + [""])
+        for n in notes:
+            vals = n.get("vals", {})
+            direct, eff = applied_codes(vals, by_id, anc, rollup)
+            listed = "; ".join(paths[c["id"]] for c in cols if c["id"] in direct)
+            w.writerow([n.get("coder") or s.get("coder_name", ""), folder] + mvals + pvals
+                       + [fmt_clock(n.get("t", 0)), round(float(n.get("t", 0)), 2), n.get("text", ""), listed]
+                       + [cell_value(c, (True if c["id"] in eff else None) if c["type"] == "bool" else vals.get(c["id"]), s) for c in cols]
+                       + memo + [n.get("created", "")])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def build_videos_export(max_videos=None):
+    """videos.csv: one row per video in the library: its metadata, your video properties, memo, progress, and how
+    many of its notes carry each yes/no code. Join it to coded_notes.csv on video_folder."""
+    import io
+    root = library_root()
+    s, cols, props = state["settings"], state["columns"], state["properties"]
+    keys = [x["key"] for x in scan_library()]
+    if max_videos is not None and len(keys) > max_videos:
+        return None
+    chosen = set(s.get("metadata_fields", []))
+    sel = [k for k in META_KEYS if k in chosen]
+    bools = [c for c in cols if c["type"] == "bool"]
+    by_id, paths, anc = code_tables(cols)
+    rollup = bool(s.get("rollup_codes", True))
+    tagged = []
+    for c in bools:
+        base, n = "notes_tagged_" + (paths.get(c["id"]) or "code"), 2
+        name = base
+        while name.lower() in {t.lower() for t in tagged}:
+            name, n = f"{base}_{n}", n + 1
+        tagged.append(name)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["coder", "video_folder"] + sel + prop_headers(props) + ["video_memo", "status", "notes_count"] + tagged)
+    for key in keys:
+        v = state["videos"].get(key, {})
+        notes = v.get("notes", [])
+        try:
+            fm = full_meta(root / key, root)
+        except Exception:
+            fm = {}
+        status = "finished" if v.get("done") else ("in progress" if notes else "not started")
+        vp = v.get("props", {})
+        w.writerow([s.get("coder_name", ""), str(Path(key).parent.as_posix())]
+                   + [fm.get(k, "") for k in sel]
+                   + [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
+                   + [v.get("memo", ""), status, len(notes)]
+                   + [sum(1 for n in notes if c["id"] in applied_codes(n.get("vals", {}), by_id, anc, rollup)[1]) for c in bools])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+ZIP_GUIDE = """Coding Desk export
+==================
+videos.csv       One row per video: its metadata, your video properties, memo and progress.
+coded_notes.csv  One row per coded moment (note): timestamp, note text and your codes.
+codebook.csv     What every column in your codes and video properties means.
+
+To combine them, join coded_notes.csv to videos.csv on the video_folder column
+(VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas).
+"""
+
+
+def build_zip() -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("videos.csv", build_videos_export() or b"")
+        z.writestr("coded_notes.csv", build_export())
+        z.writestr("codebook.csv", build_codebook())
+        z.writestr("README.txt", ZIP_GUIDE)
+    return buf.getvalue()
+
+
+def build_codebook() -> bytes:
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["column", "type", "choices", "definition", "applies_to", "parent", "hotkey"])
+    label = {"bool": "yes/no", "text": "text", "number": "number", "choice": "pick one"}
+    by_id, paths, _ = code_tables(state["columns"])
+    for c in state["columns"]:
+        if c["type"] == "bool":
+            parent = paths.get(c.get("parent") or "", "")
+            w.writerow([paths[c["id"]], "yes/no", "", c.get("definition", ""), "each note", parent, c.get("hotkey") or ""])
+        else:
+            w.writerow([c["name"], label[c["type"]], "; ".join(c.get("choices", [])), c.get("definition", ""), "each note", "", ""])
+    for c in state["properties"]:
+        w.writerow([c["name"], label[c["type"]], "; ".join(c.get("choices", [])), c.get("definition", ""), "whole video", "", ""])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+# ------------------------------------------------------------------ validation
+def clean_val(col, val):
+    if val is None or val == "":
+        return None
+    if col["type"] == "bool":
+        return True if val is True else None
+    if col["type"] == "number":
+        try:
+            f = float(val)
+            return f if f == f and abs(f) < 1e15 else None
+        except (TypeError, ValueError):
+            return None
+    s = str(val)[:2000]
+    if col["type"] == "choice" and s not in col.get("choices", []):
+        return None
+    return s
+
+
+def clean_note(body, existing=None):
+    try:
+        t = float(body.get("t", 0))
+    except (TypeError, ValueError):
+        t = 0.0
+    t = max(0.0, min(t, 86400.0))
+    cols = {c["id"]: c for c in state["columns"]}
+    vals = {}
+    for cid, val in (body.get("vals") or {}).items():
+        if cid in cols:
+            cv = clean_val(cols[cid], val)
+            if cv is not None:
+                vals[cid] = cv
+    note = existing or {"id": secrets.token_hex(4), "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "coder": state["settings"].get("coder_name", "")}
+    note.update({"t": round(t, 2), "text": str(body.get("text", ""))[:20000], "vals": vals})
+    return note
+
+
+def clean_columns(raw, prefix="c"):
+    out, ids = [], set()
+    for c in raw[:200]:
+        name = str(c.get("name", "")).strip()[:60]
+        if not name:
+            continue
+        typ = c.get("type") if c.get("type") in COL_TYPES else "bool"
+        cid = str(c.get("id") or "")
+        if not re.fullmatch(prefix + r"_[A-Za-z0-9_]{1,24}", cid) or cid in ids:
+            cid = prefix + "_" + secrets.token_hex(4)
+        ids.add(cid)
+        choices = [str(x).strip()[:60] for x in (c.get("choices") or []) if str(x).strip()][:30]
+        entry = {"id": cid, "name": name, "type": typ, "choices": choices if typ == "choice" else [],
+                 "definition": str(c.get("definition", ""))[:500]}
+        if prefix == "c" and typ == "bool":
+            color = str(c.get("color") or "")
+            entry["parent"] = str(c.get("parent") or "")
+            entry["color"] = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else ""
+            hk = c.get("hotkey")
+            entry["hotkey"] = int(hk) if isinstance(hk, (int, float)) and not isinstance(hk, bool) and 1 <= int(hk) <= 9 else None
+        out.append(entry)
+    if prefix == "c":
+        codes = {e["id"]: e for e in out if e["type"] == "bool"}
+        for e in codes.values():                          # a parent must be another code, with no loops, not too deep
+            par, seen, depth, cur = e["parent"], {e["id"]}, 1, e
+            while par:
+                if par not in codes or par in seen or depth >= MAX_CODE_DEPTH:
+                    e["parent"] = ""
+                    break
+                seen.add(par)
+                cur = codes[par]
+                par, depth = cur["parent"], depth + 1
+        used = set()
+        for e in out:                                      # each hotkey belongs to one code: the first one listed
+            if e["type"] == "bool" and e["hotkey"]:
+                if e["hotkey"] in used:
+                    e["hotkey"] = None
+                used.add(e["hotkey"])
+        n_root = 0
+        for e in out:                                      # top-level codes always have a color
+            if e["type"] == "bool" and not e["parent"]:
+                if not e["color"]:
+                    e["color"] = CODE_PALETTE[n_root % len(CODE_PALETTE)]
+                n_root += 1
+    return out
+
+
+SETTING_RULES = {
+    "empty_bool": ("0", "FALSE", "no", "blank"),
+    "empty_number": ("blank", "0"),
+    "empty_text": ("blank", "NA"),
+}
+
+
+# ------------------------------------------------------------------ web
+INDEX_HTML = r'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coding Desk</title>
+<style>
+  :root {
+    --bg:#e9edf1; --panel:#ffffff; --sunk:#f2f5f8; --ink:#141a21; --muted:#5b6774; --line:#d2d9e0;
+    --mark:#d9480f; --mark-ink:#ffffff; --ok:#1c7a46; --bad:#b4412f; --stage:#0f1318;
+    --mono: ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+    --sans:"Avenir Next","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d1115; --panel:#161c22; --sunk:#10151a; --ink:#e7edf3; --muted:#97a4b1; --line:#28323c;
+            --mark:#ff7a3d; --mark-ink:#1b0c04; --ok:#4cc486; --bad:#ef8a78; --stage:#05080b; }
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html,body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 var(--sans); }
+  button,input,select,textarea { font:inherit; color:inherit; }
+  button { cursor:pointer; border:1px solid var(--line); background:var(--panel); border-radius:7px; padding:7px 12px; }
+  button:hover { border-color:var(--muted); }
+  button.primary { background:var(--mark); color:var(--mark-ink); border-color:var(--mark); font-weight:650; }
+  button.ghost { background:transparent; border-color:transparent; color:var(--muted); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  :focus-visible { outline:3px solid color-mix(in srgb,var(--mark) 55%,transparent); outline-offset:1px; }
+  input[type=text],input[type=number],select,textarea { background:var(--sunk); border:1px solid var(--line); border-radius:7px; padding:7px 9px; width:100%; }
+  textarea { resize:vertical; }
+  kbd { font:11.5px var(--mono); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; color:var(--muted); background:var(--sunk); }
+  code { font-family:var(--mono); font-size:12.5px; }
+  .mono { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+
+  .app { display:grid; grid-template-rows:auto 1fr auto; height:100vh; }
+  header { display:flex; gap:10px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0 10px 0 0; letter-spacing:-.01em; }
+  header .sp { flex:1; }
+  header .who { color:var(--muted); font-size:13px; }
+  .grid { display:grid; grid-template-columns:260px minmax(330px,430px) minmax(380px,1fr); gap:12px; padding:12px; min-height:0; }
+  .grid.nolib { grid-template-columns:minmax(330px,430px) minmax(380px,1fr); }
+  .grid.nolib #lib { display:none; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; min-height:0; display:flex; flex-direction:column; }
+  .card > .hd { padding:10px 12px; border-bottom:1px solid var(--line); font-weight:650; display:flex; gap:8px; align-items:center; }
+  .scroll { overflow:auto; min-height:0; flex:1; }
+
+  /* library */
+  #lib .tools { padding:8px; border-bottom:1px solid var(--line); }
+  .grp { padding:10px 12px 4px; font-weight:650; font-size:13px; color:var(--muted); }
+  .vid { display:grid; width:100%; text-align:left; border:0; border-radius:0; border-left:3px solid transparent; padding:7px 12px; background:transparent; gap:1px; }
+  .vid:hover { background:var(--sunk); }
+  .vid.on { background:var(--sunk); border-left-color:var(--mark); }
+  .vid .vt { font:12.5px var(--mono); }
+  .vid .vd { color:var(--muted); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vid .vn { font-size:12px; color:var(--ok); }
+  .empty { color:var(--muted); padding:14px; }
+
+  /* stage */
+  .stage { overflow:auto; }
+  .screen { background:var(--stage); display:flex; flex-direction:column; align-items:center; padding:10px 10px 6px; border-radius:10px 10px 0 0; }
+  video { max-height:40vh; max-width:100%; background:#000; border-radius:6px; }
+  .bar { position:relative; height:22px; margin-top:6px; background:color-mix(in srgb,#fff 10%,transparent); border-radius:4px; cursor:pointer; width:100%; }
+  .bar .tick { position:absolute; top:0; bottom:0; width:4px; margin-left:-2px; background:var(--mark); border-radius:2px; }
+  .bar .tick:hover { width:7px; margin-left:-3.5px; }
+  .bar .head { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:#fff; pointer-events:none; }
+  .ctrl { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 12px; border-bottom:1px solid var(--line); }
+  .ctrl .sp { flex:1; }
+  .ctrl select { width:auto; padding:5px 6px; }
+  #playerr { margin:8px 12px; padding:8px 10px; border:1px solid var(--bad); color:var(--bad); border-radius:7px; }
+  .composer { padding:10px 12px 8px; display:grid; gap:8px; }
+  .tsrow { display:flex; gap:8px; align-items:center; }
+  .tsrow input { width:110px; font-family:var(--mono); font-size:16px; font-weight:650; text-align:center; }
+  .tsrow .hint { color:var(--muted); font-size:12.5px; }
+  .codes { display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:6px 8px; }
+  .codes label.chk { display:flex; gap:6px; align-items:center; padding:4px 7px; font-size:13px; border:1px solid var(--line); border-radius:7px; background:var(--sunk); cursor:pointer; }
+  .codes label.chk:has(input:checked) { border-color:var(--mark); background:color-mix(in srgb,var(--mark) 14%,transparent); }
+  .codes .fld { display:grid; gap:2px; font-size:12.5px; color:var(--muted); }
+  .actions { display:flex; gap:8px; align-items:center; position:sticky; bottom:0; background:var(--panel); padding:8px 0 2px; border-top:1px solid var(--line); }
+  .actions .sp { flex:1; }
+  .editing { color:var(--mark); font-weight:650; }
+
+  /* right panel */
+  .tabs { display:flex; gap:2px; padding:6px 8px 0; border-bottom:1px solid var(--line); }
+  .tab, .ktab { border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; padding:8px 12px; color:var(--muted); }
+  .tab.on, .ktab.on { color:var(--ink); border-bottom-color:var(--mark); font-weight:650; }
+  .pane { display:none; flex:1; min-height:0; }
+  .pane.on { display:flex; flex-direction:column; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th { position:sticky; top:0; background:var(--panel); text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); font-weight:650; white-space:nowrap; max-width:130px; overflow:hidden; text-overflow:ellipsis; }
+  td { padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td.t button { font:13px var(--mono); padding:2px 7px; }
+  td.n { min-width:160px; white-space:pre-wrap; word-break:break-word; }
+  td.c { text-align:center; color:var(--ok); font-weight:700; }
+  tr.on td { background:color-mix(in srgb,var(--mark) 10%,transparent); }
+  tr.now td { background:color-mix(in srgb,var(--mark) 9%,transparent); }
+  tr.now td:first-child { box-shadow:inset 3px 0 0 var(--mark); }
+  .cue { display:grid; grid-template-columns:62px 1fr auto; gap:8px; padding:6px 12px; border-bottom:1px solid var(--line); align-items:start; }
+  .cue.now { background:color-mix(in srgb,var(--mark) 10%,transparent); }
+  .cue .tm { font:12.5px var(--mono); color:var(--muted); cursor:pointer; background:none; border:0; padding:0; text-align:left; }
+  .cue button { padding:2px 8px; font-size:12px; }
+  .vtab { padding:14px; display:grid; gap:12px; align-content:start; overflow:auto; }
+  .vtab dl { margin:0; display:grid; grid-template-columns:90px 1fr; gap:4px 10px; }
+  .vtab dt { color:var(--muted); } .vtab dd { margin:0; word-break:break-word; }
+  footer { padding:6px 16px; color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); background:var(--panel); display:flex; gap:14px; flex-wrap:wrap; }
+  footer .sp { flex:1; }
+  #toast { position:fixed; bottom:44px; left:50%; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:8px 14px; border-radius:8px; opacity:0; pointer-events:none; transition:opacity .18s; }
+  #toast.on { opacity:1; }
+
+  .menu { position:relative; }
+  .menu summary { list-style:none; cursor:pointer; border:1px solid var(--line); background:var(--panel); border-radius:7px; padding:7px 12px; }
+  .menu summary::-webkit-details-marker { display:none; }
+  .menu[open] summary { border-color:var(--muted); }
+  .menu .items { position:absolute; right:0; top:calc(100% + 4px); z-index:20; background:var(--panel); border:1px solid var(--line); border-radius:9px; min-width:290px; box-shadow:0 8px 24px rgba(0,0,0,.18); padding:4px; display:grid; }
+  .menu .items button { text-align:left; border:0; background:transparent; padding:8px 10px; border-radius:6px; }
+  .menu .items button:hover { background:var(--sunk); }
+  .menu .items small { display:block; color:var(--muted); font-size:12px; }
+  .codebox { display:grid; gap:8px; }
+  .picker { position:relative; }
+  .applied { display:flex; flex-wrap:wrap; gap:5px; }
+  .chip { --cc:#7a8794; display:inline-flex; align-items:center; gap:6px; padding:2px 3px 2px 8px; border-radius:99px; border:1px solid var(--cc); background:color-mix(in srgb,var(--cc) 14%,transparent); font-size:12.5px; line-height:1.4; }
+  .chip.sm { padding:1px 8px; font-size:12px; }
+  .chip .x { border:0; background:transparent; padding:0 6px; cursor:pointer; color:var(--muted); border-radius:99px; }
+  .chip .x:hover { color:var(--ink); background:color-mix(in srgb,var(--cc) 25%,transparent); }
+  .cdot { width:9px; height:9px; border-radius:50%; background:var(--cc,#7a8794); flex:none; display:inline-block; }
+  .dd { position:absolute; z-index:15; left:0; right:0; top:calc(100% + 3px); background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18); max-height:250px; overflow:auto; }
+  .dd .opt { display:flex; align-items:center; gap:8px; padding:6px 10px; cursor:pointer; font-size:13px; }
+  .dd .opt.on, .dd .opt:hover { background:var(--sunk); }
+  .dd .opt .pth { color:var(--muted); font-size:12px; }
+  .dd .none { padding:8px 10px; color:var(--muted); font-size:13px; }
+  .codes label.chk { border-left:4px solid var(--cc, var(--line)); }
+  .codes label.chk:has(input:checked) { border-color:var(--cc, var(--mark)); background:color-mix(in srgb,var(--cc, var(--mark)) 16%,transparent); }
+  td.cc { white-space:normal; min-width:90px; }
+  .colrow.code { grid-template-columns:38px minmax(0,1.3fr) 124px auto; align-items:center; }
+  .colrow.code .def { grid-column:1 / -1; }
+  .colrow.code input[type=color] { width:34px; height:34px; padding:2px; border-radius:7px; cursor:pointer; background:var(--sunk); border:1px solid var(--line); }
+  .colrow.code.child input[type=color] { opacity:.65; }
+  .colrow .btns { flex-wrap:wrap; justify-content:flex-end; }
+  .dsub { padding:10px 18px 0; color:var(--muted); font-size:13px; }
+  #dlgCols .db { max-height:50vh; }
+  .filters { margin-top:8px; font-size:13px; }
+  .filters summary { cursor:pointer; color:var(--muted); }
+  .fgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px 8px; margin:8px 0 4px; }
+  .fgrid label { display:grid; gap:2px; color:var(--muted); font-size:12px; }
+  .fgrid select, .fgrid input { padding:4px 6px; font-size:12px; width:100%; min-width:0; }
+  dialog:focus-visible, dialog .db:focus-visible { outline:none; }
+  .fgrid .wide { grid-column:1 / -1; }
+  .libcount { color:var(--muted); font-size:12px; padding:6px 2px 0; }
+  .presets { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .metagroup { border:1px solid var(--line); border-radius:9px; padding:8px 12px 10px; margin:0 0 10px; }
+  .metagroup legend { font-weight:650; padding:0 6px; }
+  .metagrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:8px 14px; }
+  .metagrid label { display:flex; gap:8px; align-items:flex-start; }
+  .metagrid label small { color:var(--muted); display:block; }
+  .vtab a { color:var(--mark); word-break:break-all; }
+  dialog { border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--ink); padding:0; width:min(760px,94vw); max-height:90vh; }
+  dialog::backdrop { background:rgba(0,0,0,.5); }
+  dialog .dh { padding:14px 18px; border-bottom:1px solid var(--line); font-weight:650; font-size:16px; }
+  dialog .db { padding:16px 18px; overflow:auto; max-height:64vh; display:grid; gap:14px; }
+  dialog .df { padding:12px 18px; border-top:1px solid var(--line); display:flex; gap:8px; justify-content:flex-end; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .fld2 { display:grid; gap:4px; } .fld2 > span { font-weight:600; } .fld2 small { color:var(--muted); }
+  .colrow { display:grid; grid-template-columns:1.1fr 110px 1fr auto; gap:8px; align-items:start; padding:10px; border:1px solid var(--line); border-radius:9px; background:var(--sunk); }
+  .colrow .def { grid-column:1 / -1; }
+  .colrow .btns { display:flex; gap:4px; }
+  .colrow .btns button { padding:4px 8px; }
+  @media (max-width:1100px) { .grid, .grid.nolib { grid-template-columns:1fr; overflow:auto; } .app { height:auto; min-height:100vh; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Coding Desk</h1>
+    <button id="btnLib" title="Show or hide the video list">Videos</button>
+    <button id="btnPrev" title="Previous video">&lsaquo;</button>
+    <button id="btnNext" title="Next video">&rsaquo;</button>
+    <span class="sp"></span>
+    <span class="who">Coding as <strong id="coder"></strong></span>
+    <details class="menu" id="dlMenu"><summary>Download</summary><div class="items">
+      <button id="dlVideos" type="button">Videos (CSV)<small>One row per video: metadata, your properties, progress</small></button>
+      <button id="dlNotes" type="button">Coded notes (CSV)<small>One row per note, with its codes</small></button>
+      <button id="dlBook" type="button">Codebook (CSV)<small>What each column means</small></button>
+      <button id="dlAll" type="button">Everything (zip)<small>All three, plus a short guide to joining them</small></button>
+    </div></details>
+    <button id="btnCodebook">Codebook</button>
+    <button id="btnMeta">Metadata</button>
+    <button id="btnSettings">Settings</button>
+  </header>
+
+  <div class="grid" id="grid">
+    <section class="card" id="lib">
+      <div class="tools">
+        <input type="text" id="search" placeholder="Search creator, date, caption">
+        <details class="filters" id="filt">
+          <summary>Filters and sort <span id="filtActive"></span></summary>
+          <div class="fgrid">
+            <label>Platform<select id="fPlat"></select></label>
+            <label>Status<select id="fStatus"><option value="">Any</option><option value="new">Not started</option><option value="progress">In progress</option><option value="done">Finished</option></select></label>
+            <label class="wide">Creator<select id="fCreator"></select></label>
+            <label>Posted from<input type="date" id="fFrom"></label>
+            <label>Posted to<input type="date" id="fTo"></label>
+            <label class="wide">Video property<select id="fProp"></select></label>
+            <label class="wide" id="fPropValWrap" hidden>Value<span id="fPropVal"></span></label>
+            <label class="wide">Sort by<select id="fSort"><option value="creator">Creator, then date</option><option value="newest">Newest posted first</option><option value="oldest">Oldest posted first</option><option value="collected">Recently collected first</option></select></label>
+            <button id="fReset" class="ghost wide" type="button">Reset filters</button>
+          </div>
+        </details>
+        <div class="libcount" id="libCount"></div>
+      </div>
+      <div class="scroll" id="list"></div>
+    </section>
+
+    <section class="card stage" id="stage">
+      <div class="screen">
+        <video id="v" controls preload="metadata" playsinline></video>
+        <div class="bar" id="bar" title="Orange ticks are your notes. Click to jump."><div class="head" id="head"></div></div>
+      </div>
+      <div id="playerr" hidden>Chrome could not play this file. It may use a codec Chrome doesn't support. Converting it to H.264 MP4 usually fixes that.</div>
+      <div class="ctrl">
+        <button id="bBack" title="Back (left arrow)">&minus;5s</button>
+        <button id="bPlay" title="Play or pause (space)">Play</button>
+        <button id="bFwd" title="Forward (right arrow)">+5s</button>
+        <span class="mono" id="clock" title="Current time">0:00.0</span>
+        <span class="sp"></span>
+        <label title="Playback speed"><select id="speed"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></label>
+      </div>
+      <div class="composer">
+        <div class="tsrow">
+          <input type="text" id="ts" value="" placeholder="--:--" aria-label="Timestamp for this note">
+          <button id="tsNow" title="Use the current video time">Now</button>
+          <button id="tsBack" title="Move the timestamp 2 seconds earlier">&minus;2s</button>
+          <span class="hint" id="tsHint">Press <kbd>N</kbd> or start typing to note this moment.</span>
+        </div>
+        <textarea id="note" rows="2" placeholder="What's happening here? (Enter saves, Shift+Enter for a new line, Esc cancels)"></textarea>
+        <div class="codebox">
+          <div class="codes" id="quick"></div>
+          <div class="picker"><input type="text" id="codeSearch" autocomplete="off" placeholder="Add a code: search or create (Alt+C)"><div class="dd" id="codeDD" hidden></div></div>
+          <div class="applied" id="applied"></div>
+          <div class="codes" id="fields"></div>
+        </div>
+        <div class="actions">
+          <span id="editBadge" class="editing" hidden></span>
+          <span class="sp"></span>
+          <button id="bDelete" hidden>Delete note</button>
+          <button id="bCancel">Cancel</button>
+          <button id="bSave" class="primary">Save note</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="right">
+      <div class="tabs">
+        <button class="tab on" data-p="pNotes">Notes <span id="nCount"></span></button>
+        <button class="tab" data-p="pTrans">Transcript</button>
+        <button class="tab" data-p="pVideo">This video</button>
+      </div>
+      <div class="pane on" id="pNotes"><div class="scroll" id="notesWrap"></div></div>
+      <div class="pane" id="pTrans"><div class="scroll" id="transWrap"></div></div>
+      <div class="pane" id="pVideo"><div class="vtab" id="videoTab"></div></div>
+    </section>
+  </div>
+
+  <footer>
+    <span id="foot"></span><span class="sp"></span>
+    <span><kbd>N</kbd> new note &middot; <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> seek &middot; <kbd>Alt</kbd>+<kbd>1</kbd>&ndash;<kbd>9</kbd> hotkey codes &middot; <kbd>Alt</kbd>+<kbd>C</kbd> find a code</span>
+  </footer>
+</div>
+<div id="toast"></div>
+
+<dialog id="dlgSettings">
+  <div class="dh">Settings</div>
+  <div class="db">
+    <div class="row2">
+      <label class="fld2"><span>Your name</span><input type="text" id="sCoder" placeholder="Written on every note you code"></label>
+      <label class="fld2"><span>Arrow-key jump (seconds)</span><input type="number" id="sSeek" min="0.5" max="60" step="0.5"></label>
+    </div>
+    <div class="fld2"><span>Metadata</span><small id="sMetaNow"></small><div><button id="sMeta" type="button">Choose metadata...</button></div></div>
+    <label class="fld2"><span>Videos folder</span><input type="text" id="sLib" placeholder="Leave blank to use TikTok Collector's downloads folder"><small id="sLibNow"></small></label>
+    <div class="fld2"><span>When a box is left empty, save it as:</span></div>
+    <div class="row2">
+      <label class="fld2"><span>Yes/no columns</span><select id="sBool"><option value="0">0 (ticked = 1)</option><option value="FALSE">FALSE (ticked = TRUE)</option><option value="no">no (ticked = yes)</option><option value="blank">blank (ticked = 1)</option></select></label>
+      <label class="fld2"><span>Number columns</span><select id="sNum"><option value="blank">blank</option><option value="0">0</option></select></label>
+      <label class="fld2"><span>Text and pick-one columns</span><select id="sText"><option value="blank">blank</option><option value="NA">NA</option></select></label>
+    </div>
+    <label><input type="checkbox" id="sPause"> Pause the video and capture the time when I start typing</label>
+    <label><input type="checkbox" id="sResume"> Keep playing after I save a note</label>
+    <label><input type="checkbox" id="sRollup"> Count a sub-code toward its parent code in the spreadsheets<small style="display:block;color:var(--muted)">On: coding "Dark humor" also marks "Humor" in the Humor column. Off: only the exact code you picked is marked.</small></label>
+    <label><input type="checkbox" id="sRepeat"> Also copy each video's metadata and properties onto every row of coded_notes.csv<small style="display:block;color:var(--muted)">Off by default: those live in videos.csv, and you join the two files on video_folder. Turn this on if you want one flat sheet.</small></label>
+  </div>
+  <div class="df"><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
+</dialog>
+
+<dialog id="dlgCols">
+  <div class="dh">Codebook</div>
+  <div class="tabs" style="padding:0 14px"><button class="ktab on" id="kTabCols" type="button">Codes</button><button class="ktab" id="kTabFields" type="button">Note fields</button><button class="ktab" id="kTabProps" type="button">Video properties</button></div>
+  <div class="dsub" id="kHelp"></div>
+  <div class="db">
+    <div id="colList"></div>
+    <div><button id="colAdd" type="button">Add a column</button></div>
+  </div>
+  <div class="df"><button id="colCancel" type="button">Cancel</button><button id="colSave" type="button" class="primary">Save codebook</button></div>
+</dialog>
+
+<dialog id="dlgMeta">
+  <div class="dh" id="metaTitle">Metadata</div>
+  <div class="db">
+    <div id="metaWelcome" hidden>
+      <p style="margin:0 0 10px">Coding Desk keeps your notes and codes in a spreadsheet. First, a couple of quick choices.</p>
+      <label class="fld2"><span>Your name</span><input type="text" id="mName" placeholder="Written on every note you code"></label>
+    </div>
+    <div class="fld2"><span>Which information should come with each video?</span>
+      <small>Your picks appear in the "This video" tab and become columns in videos.csv, your one-row-per-video spreadsheet. You can change them any time with the Metadata button.</small></div>
+    <div class="presets"><button type="button" id="pRec">Recommended</button><button type="button" id="pMin">Minimal</button><button type="button" id="pAll">Everything</button><button type="button" id="pNone">Clear all</button><small id="metaCount" style="color:var(--muted)"></small></div>
+    <div id="metaList"></div>
+  </div>
+  <div class="df"><button id="metaCancel" type="button">Cancel</button><button id="metaSave" type="button" class="primary">Save</button></div>
+</dialog>
+
+<script>
+const TOKEN = "__TOKEN__";
+const H = { "X-Token": TOKEN, "Content-Type": "application/json" };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const v = $("v");
+const S = { settings:{}, columns:[], properties:[], library:[], info:{}, cur:null, pending:{t:null, vals:{}, editing:null} };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { headers:H } : { method:"POST", headers:H, body:JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("Request failed (" + r.status + ")"));
+  return j;
+}
+let toastTimer;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 2200); }
+function fmt(t) { const tt = Math.round(t * 10), m = Math.floor(tt / 600), s = (tt % 600) / 10; return m + ":" + (s < 10 ? "0" : "") + s.toFixed(1); }
+function parseTime(x) {
+  x = String(x).trim(); if (!x) return null;
+  if (/^\d+(\.\d+)?$/.test(x)) return +x;
+  const p = x.split(":"); if (p.length < 2 || p.length > 3 || p.some(q => !/^\d+(\.\d+)?$/.test(q))) return NaN;
+  return p.reduce((a, q) => a * 60 + +q, 0);
+}
+
+/* ---------------- library ---------------- */
+const F = { plat:"", creator:"", from:"", to:"", status:"", sort:"creator", prop:"", propVal:"" };
+function visibleVideos() {
+  const q = $("search").value.toLowerCase();
+  const items = S.library.filter(x => {
+    if (q && !((x.creator || "") + " " + (x.platform || "") + " " + x.posted + " " + x.description).toLowerCase().includes(q)) return false;
+    if (F.plat && x.platform !== F.plat) return false;
+    if (F.creator && x.creator !== F.creator) return false;
+    const d = (x.posted || "").slice(0, 10);
+    if (F.from && (!d || d < F.from)) return false;
+    if (F.to && (!d || d > F.to)) return false;
+    if (F.status === "new" && (x.notes > 0 || x.done)) return false;
+    if (F.status === "progress" && (x.notes === 0 || x.done)) return false;
+    if (F.status === "done" && !x.done) return false;
+    if (F.prop) {
+      const pr = S.properties.find(q => q.id === F.prop), val = (x.props || {})[F.prop];
+      if (pr) {
+        if (pr.type === "bool") { if (F.propVal === "no" ? val === true : val !== true) return false; }
+        else if (pr.type === "choice") { if (F.propVal === "__none__") { if (val != null) return false; } else if (F.propVal && val !== F.propVal) return false; }
+        else if (pr.type === "text") { if (F.propVal && !String(val == null ? "" : val).toLowerCase().includes(F.propVal.toLowerCase())) return false; }
+        else if (pr.type === "number") { if (F.propVal !== "" && !(val != null && Number(val) >= Number(F.propVal))) return false; }
+      }
+    }
+    return true;
+  });
+  if (F.sort === "newest") items.sort((a, b) => (b.posted || "").localeCompare(a.posted || ""));
+  else if (F.sort === "oldest") items.sort((a, b) => (a.posted || "9999").localeCompare(b.posted || "9999"));
+  else if (F.sort === "collected") items.sort((a, b) => (b.scraped || "").localeCompare(a.scraped || ""));
+  return items;
+}
+function renderLibrary() {
+  if (!S.library.length) {
+    $("libCount").textContent = "";
+    $("list").innerHTML = `<p class="empty">No videos found in <code>${esc(S.info.library_path)}</code>.<br><br>Collect some with TikTok Collector or YouTube Collector, or choose another folder in Settings.</p>`; return;
+  }
+  const items = visibleVideos(), grouped = F.sort === "creator";
+  const active = [F.plat, F.creator, F.from, F.to, F.status, F.prop].filter(Boolean).length;
+  $("filtActive").textContent = active ? "(" + active + " active)" : "";
+  $("libCount").textContent = items.length + " of " + S.library.length + " videos";
+  let html = "", last = null;
+  for (const x of items) {
+    if (grouped && x.creator !== last) { html += `<div class="grp">@${esc(x.creator || "unknown")}</div>`; last = x.creator; }
+    const on = S.cur && S.cur.key === x.key ? " on" : "";
+    const when = (x.platform ? x.platform + " \u00b7 " : "") + ((x.posted || "no date").slice(0, 16));
+    const who = grouped ? "" : "@" + (x.creator || "unknown") + " \u00b7 ";
+    html += `<button class="vid${on}" data-k="${esc(x.key)}"><span class="vt">${esc(when)}</span><span class="vd">${esc(who + x.description)}</span><span class="vn">${x.done ? "&#10003; coded &middot; " : ""}${x.notes} note${x.notes === 1 ? "" : "s"}</span></button>`;
+  }
+  $("list").innerHTML = html || `<p class="empty">No videos match these filters.</p>`;
+}
+function fillFilterOptions() {
+  const plats = [...new Set(S.library.map(x => x.platform).filter(Boolean))].sort();
+  const creators = [...new Set(S.library.map(x => x.creator).filter(Boolean))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  $("fPlat").innerHTML = `<option value="">All</option>` + plats.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  $("fCreator").innerHTML = `<option value="">All</option>` + creators.map(c => `<option value="${esc(c)}">@${esc(c)}</option>`).join("");
+  if (!plats.includes(F.plat)) F.plat = "";
+  if (!creators.includes(F.creator)) F.creator = "";
+  $("fPlat").value = F.plat; $("fCreator").value = F.creator;
+  fillPropFilter();
+}
+function fillPropFilter() {
+  $("fProp").innerHTML = `<option value="">Any</option>` + S.properties.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  if (!S.properties.some(p => p.id === F.prop)) { F.prop = ""; F.propVal = ""; }
+  $("fProp").value = F.prop; renderPropValue();
+}
+function renderPropValue() {
+  const pr = S.properties.find(p => p.id === F.prop), wrap = $("fPropValWrap");
+  wrap.hidden = !pr; if (!pr) { $("fPropVal").innerHTML = ""; return; }
+  let html;
+  if (pr.type === "bool") html = `<select id="fPV"><option value="yes">Yes (ticked)</option><option value="no">No (not ticked)</option></select>`;
+  else if (pr.type === "choice") html = `<select id="fPV"><option value="">Any answer</option>${pr.choices.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}<option value="__none__">(not answered)</option></select>`;
+  else if (pr.type === "number") html = `<input type="number" step="any" id="fPV" placeholder="at least...">`;
+  else html = `<input type="text" id="fPV" placeholder="contains...">`;
+  $("fPropVal").innerHTML = html;
+  if (pr.type === "bool" && !F.propVal) F.propVal = "yes";
+  $("fPV").value = F.propVal;
+  $("fPV").addEventListener("input", () => { F.propVal = $("fPV").value; renderLibrary(); });
+}
+$("fProp").addEventListener("change", () => { F.prop = $("fProp").value; F.propVal = ""; renderPropValue(); renderLibrary(); });
+[["fPlat","plat"],["fCreator","creator"],["fFrom","from"],["fTo","to"],["fStatus","status"],["fSort","sort"]].forEach(([id, k]) =>
+  $(id).addEventListener("change", () => { F[k] = $(id).value; renderLibrary(); }));
+$("fReset").onclick = () => { Object.assign(F, { plat:"", creator:"", from:"", to:"", status:"", sort:"creator", prop:"", propVal:"" }); $("fProp").value = ""; renderPropValue();
+  ["fPlat","fCreator","fFrom","fTo","fStatus"].forEach(id => $(id).value = ""); $("fSort").value = "creator"; $("search").value = ""; renderLibrary(); };
+$("list").addEventListener("click", e => { const b = e.target.closest(".vid"); if (b) openVideo(b.dataset.k); });
+$("search").addEventListener("input", renderLibrary);
+async function refreshLibrary() { S.library = (await api("/api/library")).videos; fillFilterOptions(); renderLibrary(); }
+function stepVideo(d) {
+  const list = visibleVideos();
+  if (!list.length) return;
+  const i = list.findIndex(x => S.cur && x.key === S.cur.key);
+  const n = list[Math.min(Math.max(i + d, 0), list.length - 1)];
+  if (n) openVideo(n.key);
+}
+$("btnPrev").onclick = () => stepVideo(-1); $("btnNext").onclick = () => stepVideo(1);
+$("btnLib").onclick = () => $("grid").classList.toggle("nolib");
+
+/* ---------------- open a video ---------------- */
+async function openVideo(key) {
+  const d = await api("/api/video?v=" + encodeURIComponent(key));
+  S.cur = d; resetPending();
+  $("playerr").hidden = true;
+  v.src = "/media?v=" + encodeURIComponent(key) + "&t=" + encodeURIComponent(TOKEN);
+  v.playbackRate = +$("speed").value;
+  renderNotes(); renderTranscript(); renderVideoTab(); renderMarks(); renderLibrary();
+  try { localStorage.setItem("cd_last", key); } catch (e) {}
+}
+v.addEventListener("error", () => { if (S.cur) $("playerr").hidden = false; });
+v.addEventListener("loadedmetadata", () => { syncBar(); renderMarks(); });
+window.addEventListener("resize", syncBar);
+function syncBar() { $("bar").style.width = Math.max(v.clientWidth, 200) + "px"; }
+
+/* ---------------- player controls ---------------- */
+function togglePlay() { v.paused ? v.play() : v.pause(); }
+function seekBy(d) { v.currentTime = Math.max(0, Math.min((v.duration || 1e9), v.currentTime + d)); }
+$("bPlay").onclick = togglePlay;
+$("bBack").onclick = () => seekBy(-S.settings.seek_step); $("bFwd").onclick = () => seekBy(S.settings.seek_step);
+$("speed").onchange = () => { v.playbackRate = +$("speed").value; };
+v.addEventListener("play", () => $("bPlay").textContent = "Pause");
+v.addEventListener("pause", () => $("bPlay").textContent = "Play");
+v.addEventListener("timeupdate", () => {
+  $("clock").textContent = fmt(v.currentTime);
+  if (v.duration) $("head").style.left = (v.currentTime / v.duration * 100) + "%";
+  highlightNow();
+});
+$("bar").addEventListener("click", e => {
+  const r = $("bar").getBoundingClientRect(); if (v.duration) v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration;
+});
+function renderMarks() {
+  const bar = $("bar"); bar.querySelectorAll(".tick").forEach(x => x.remove());
+  if (!S.cur || !v.duration) return;
+  for (const n of S.cur.notes) {
+    const t = document.createElement("div"); t.className = "tick"; t.style.left = (n.t / v.duration * 100) + "%";
+    const first = codes().find(c => n.vals[c.id] === true); if (first) t.style.background = colorOf(first, codeMap());
+    t.title = fmt(n.t) + "  " + n.text.slice(0, 80); bar.insertBefore(t, $("head"));
+  }
+}
+function highlightNow() {
+  const t = v.currentTime; let best = null;
+  for (const n of (S.cur ? S.cur.notes : [])) if (n.t <= t + 0.05) best = n.id;
+  document.querySelectorAll("#notesWrap tr[data-id]").forEach(tr => tr.classList.toggle("now", tr.dataset.id === best));
+  document.querySelectorAll("#transWrap .cue").forEach(c => c.classList.toggle("now", +c.dataset.s <= t && t < +c.dataset.e));
+}
+
+/* ---------------- composer ---------------- */
+/* ---------------- codes: a tree of yes/no columns ---------------- */
+const PAL = ["#d9480f", "#1971c2", "#2f9e44", "#9c36b5", "#e8a900", "#0c8599", "#c2255c", "#5f3dc4", "#495057", "#a61e4d"];
+const MAX_DEPTH = 4;
+const codes = () => S.columns.filter(c => c.type === "bool");
+const fieldCols = () => S.columns.filter(c => c.type !== "bool");
+const codeMap = (list) => Object.fromEntries((list || codes()).map(c => [c.id, c]));
+function codeTree(list) {                       // [{col, depth, path}] in tree order; orphans become top-level
+  const ids = new Set(list.map(c => c.id)), kids = {};
+  list.forEach(c => { const p = c.parent && ids.has(c.parent) && c.parent !== c.id ? c.parent : ""; (kids[p] = kids[p] || []).push(c); });
+  const out = [], seen = new Set();
+  (function walk(pid, depth, path) {
+    for (const c of kids[pid] || []) {
+      if (seen.has(c.id)) continue; seen.add(c.id);
+      const pth = path ? path + " > " + c.name : c.name; out.push({ col:c, depth, path:pth }); walk(c.id, depth + 1, pth);
+    }
+  })("", 0, "");
+  return out;
+}
+function colorOf(c, byId) { let cur = c, n = 0; while (cur && n++ < 8) { if (cur.color) return cur.color; cur = byId[cur.parent]; } return "#7a8794"; }
+function pathLabel(c, byId) { const names = []; let cur = c, n = 0; while (cur && n++ < 8) { names.unshift(cur.name); cur = byId[cur.parent]; } return names.join(" \u203a "); }
+function newId() { const a = new Uint8Array(4); crypto.getRandomValues(a); return "c_" + [...a].map(x => x.toString(16).padStart(2, "0")).join(""); }
+function nextColor(list) { return PAL[list.filter(c => !c.parent).length % PAL.length]; }
+
+/* ---------------- composer ---------------- */
+function resetPending() { S.pending = { t:null, vals:{}, editing:null }; $("note").value = ""; $("codeSearch").value = ""; ddHide(); fillComposer(); }
+function renderComposer() {
+  const byId = codeMap();
+  $("quick").innerHTML = codes().filter(c => c.hotkey).sort((a, b) => a.hotkey - b.hotkey).map(c =>
+    `<label class="chk" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId) + (c.definition ? " - " + c.definition : ""))}"><input type="checkbox" data-c="${c.id}"><span>${esc(c.name)}</span> <kbd>${c.hotkey}</kbd></label>`).join("");
+  $("fields").innerHTML = fieldCols().map(c => {
+    const tip = esc(c.definition || "");
+    if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}<input type="number" step="any" data-c="${c.id}"></label>`;
+    if (c.type === "choice") return `<label class="fld" title="${tip}">${esc(c.name)}<select data-c="${c.id}"><option value=""></option>${c.choices.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>`;
+    return `<label class="fld" title="${tip}">${esc(c.name)}<input type="text" data-c="${c.id}"></label>`;
+  }).join("");
+  fillComposer();
+}
+function renderApplied() {
+  const byId = codeMap();
+  $("applied").innerHTML = codes().filter(c => S.pending.vals[c.id] === true).map(c =>
+    `<span class="chip" style="--cc:${colorOf(c, byId)}"><span class="cdot"></span>${esc(pathLabel(c, byId))}<button class="x" type="button" data-rm="${c.id}" title="Remove this code">&times;</button></span>`).join("");
+}
+function fillComposer() {
+  const p = S.pending;
+  $("ts").value = p.t == null ? "" : fmt(p.t);
+  $("tsHint").hidden = p.t != null;
+  document.querySelectorAll("#quick [data-c], #fields [data-c]").forEach(el => {
+    const val = p.vals[el.dataset.c];
+    if (el.type === "checkbox") el.checked = val === true; else el.value = val == null ? "" : val;
+  });
+  renderApplied();
+  const ed = p.editing != null;
+  $("editBadge").hidden = !ed; $("bDelete").hidden = !ed;
+  if (ed) $("editBadge").textContent = "Editing the note at " + fmt(p.t);
+  $("bSave").textContent = ed ? "Save changes" : "Save note";
+  document.querySelectorAll("#notesWrap tr[data-id]").forEach(tr => tr.classList.toggle("on", tr.dataset.id === p.editing));
+}
+function startNote() {
+  const p = S.pending;
+  if (!S.cur) return;
+  if (p.editing == null && ($("note").value.trim() === "" || p.t == null)) p.t = v.currentTime;
+  v.pause(); fillComposer(); $("note").focus();
+}
+$("note").addEventListener("input", () => {
+  if (S.pending.t == null && S.cur) { S.pending.t = v.currentTime; if (S.settings.pause_on_typing) v.pause(); fillComposer(); }
+});
+$("ts").addEventListener("change", () => {
+  const t = parseTime($("ts").value);
+  if (t == null) S.pending.t = null; else if (Number.isNaN(t)) toast("Type a time like 1:23.4 or 83.4"); else S.pending.t = t;
+  fillComposer();
+});
+$("tsNow").onclick = () => { S.pending.t = v.currentTime; fillComposer(); };
+$("tsBack").onclick = () => { S.pending.t = Math.max(0, (S.pending.t ?? v.currentTime) - 2); fillComposer(); };
+function onCodeInput(e) {
+  const id = e.target.dataset.c; if (!id) return;
+  const el = e.target; const val = el.type === "checkbox" ? (el.checked ? true : null) : el.value === "" ? null : (el.type === "number" ? Number(el.value) : el.value);
+  if (val == null) delete S.pending.vals[id]; else S.pending.vals[id] = val;
+  renderApplied();
+}
+$("quick").addEventListener("input", onCodeInput); $("fields").addEventListener("input", onCodeInput);
+$("applied").addEventListener("click", e => { const b = e.target.closest("[data-rm]"); if (!b) return; delete S.pending.vals[b.dataset.rm]; fillComposer(); $("note").focus(); });
+
+/* ---- the code picker: type to search, or type a new name (Humor > Dark humor) to create it ---- */
+let ddIdx = 0, ddItems = [];
+const normQ = s => s.replace(/\s*>\s*/g, " > ").replace(/\s+/g, " ").trim();
+function ddBuild() {
+  const raw = $("codeSearch").value, q = normQ(raw), byId = codeMap();
+  const words = q.toLowerCase().replace(/>/g, " ").split(/\s+/).filter(Boolean);
+  ddItems = codeTree(codes()).filter(t => S.pending.vals[t.col.id] !== true && words.every(w => t.path.toLowerCase().includes(w)))
+    .slice(0, 40).map(t => ({ id:t.col.id, label:pathLabel(t.col, byId), color:colorOf(t.col, byId) }));
+  if (q && !codeTree(codes()).some(t => t.path.toLowerCase() === q.toLowerCase())) ddItems.push({ create:true, text:q });
+  ddIdx = Math.min(ddIdx, Math.max(ddItems.length - 1, 0));
+  $("codeDD").innerHTML = ddItems.length ? ddItems.map((it, i) => it.create
+    ? `<div class="opt${i === ddIdx ? " on" : ""}" data-i="${i}"><span class="cdot" style="--cc:var(--mark)"></span><span>Create new code <b>${esc(it.text)}</b></span></div>`
+    : `<div class="opt${i === ddIdx ? " on" : ""}" data-i="${i}"><span class="cdot" style="--cc:${it.color}"></span><span>${esc(it.label)}</span></div>`).join("")
+    : `<div class="none">${codes().length ? "Every code is already applied." : "No codes yet. Type a name to create one."}</div>`;
+  $("codeDD").hidden = false;
+}
+function ddHide() { $("codeDD").hidden = true; }
+async function ddChoose(i) {
+  const it = ddItems[i]; if (!it) return;
+  let id = it.id;
+  if (it.create) { try { id = await createCode(it.text); } catch (err) { toast(err.message); return; } }
+  if (!S.cur) return;
+  if (S.pending.t == null) S.pending.t = v.currentTime;
+  S.pending.vals[id] = true; $("codeSearch").value = ""; ddIdx = 0; fillComposer(); ddBuild();
+}
+async function createCode(text) {                 // "Humor > Dark humor" creates both levels as needed
+  const parts = text.split(">").map(x => x.trim()).filter(Boolean); if (!parts.length) throw new Error("Type a name for the code");
+  const cols = JSON.parse(JSON.stringify(S.columns)); let parent = "", leaf = "";
+  for (const name of parts) {
+    let f = cols.find(c => c.type === "bool" && (c.parent || "") === parent && c.name.toLowerCase() === name.toLowerCase());
+    if (!f) { f = { id:newId(), name, type:"bool", choices:[], definition:"", parent, color: parent ? "" : nextColor(cols.filter(c => c.type === "bool")), hotkey:null }; cols.push(f); }
+    parent = f.id; leaf = f.id;
+  }
+  const r = await api("/api/schema", { columns:cols }); S.columns = r.columns; renderComposer(); renderNotes();
+  if (!S.columns.some(c => c.id === leaf)) throw new Error("Codes can be nested up to " + MAX_DEPTH + " levels");
+  toast("Created " + parts.join(" \u203a ")); return leaf;
+}
+$("codeSearch").addEventListener("focus", () => {
+  if (S.cur && S.pending.t == null) { S.pending.t = v.currentTime; if (S.settings.pause_on_typing) v.pause(); fillComposer(); }
+  ddBuild();
+});
+$("codeSearch").addEventListener("input", () => { ddIdx = 0; ddBuild(); });
+$("codeSearch").addEventListener("blur", () => setTimeout(ddHide, 120));
+$("codeSearch").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown") { e.preventDefault(); ddIdx = Math.min(ddIdx + 1, ddItems.length - 1); ddBuild(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); ddIdx = Math.max(ddIdx - 1, 0); ddBuild(); }
+  else if (e.key === "Enter") { e.preventDefault(); ddChoose(ddIdx); }
+  else if (e.key === "Escape") { e.preventDefault(); ddHide(); $("codeSearch").value = ""; $("note").focus(); }
+});
+$("codeDD").addEventListener("mousedown", e => { e.preventDefault(); const o = e.target.closest(".opt"); if (o) ddChoose(+o.dataset.i); });
+async function saveNote() {
+  const p = S.pending, text = $("note").value.trim();
+  if (!S.cur) return toast("Choose a video first");
+  if (!text && !Object.keys(p.vals).length) return toast("Write a note or tick a code first");
+  const t = p.t == null ? v.currentTime : p.t;
+  const body = { v: S.cur.key, op: p.editing ? "update" : "add", note: { id: p.editing, t, text, vals: p.vals } };
+  try {
+    const r = await api("/api/notes", body);
+    S.cur.notes = r.notes; resetPending(); afterNotesChanged();
+    toast(body.op === "add" ? "Saved at " + fmt(t) : "Changes saved");
+    document.activeElement && document.activeElement.blur();
+    if (body.op === "add" && S.settings.resume_after_save) v.play();
+  } catch (e) { toast(e.message); }
+}
+function cancelNote() { resetPending(); document.activeElement && document.activeElement.blur(); }
+async function deleteNote() {
+  if (!S.pending.editing || !confirm("Delete this note?")) return;
+  const r = await api("/api/notes", { v: S.cur.key, op: "delete", note: { id: S.pending.editing } });
+  S.cur.notes = r.notes; resetPending(); afterNotesChanged(); toast("Note deleted");
+}
+$("bSave").onclick = saveNote; $("bCancel").onclick = cancelNote; $("bDelete").onclick = deleteNote;
+function afterNotesChanged() {
+  renderNotes(); renderMarks();
+  const e = S.library.find(x => S.cur && x.key === S.cur.key); if (e) { e.notes = S.cur.notes.length; renderLibrary(); }
+}
+
+/* ---------------- notes table ---------------- */
+function cellText(c, val) { return c.type === "bool" ? (val === true ? "&#10003;" : "") : esc(val == null ? "" : val); }
+function renderNotes() {
+  const notes = S.cur ? S.cur.notes : [];
+  $("nCount").textContent = notes.length ? "(" + notes.length + ")" : "";
+  if (!S.cur) { $("notesWrap").innerHTML = `<p class="empty">Choose a video from the list to start coding.</p>`; return; }
+  if (!notes.length) { $("notesWrap").innerHTML = `<p class="empty">No notes yet. Play the video, then press <kbd>N</kbd> when something happens.</p>`; return; }
+  const byId = codeMap(), fl = fieldCols();
+  const chips = n => codes().filter(c => n.vals[c.id] === true).map(c => `<span class="chip sm" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId))}"><span class="cdot"></span>${esc(c.name)}</span>`).join(" ");
+  const head = `<tr><th>Time</th><th>Note</th><th>Codes</th>${fl.map(c => `<th title="${esc(c.definition || c.name)}">${esc(c.name)}</th>`).join("")}<th></th></tr>`;
+  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
+  $("notesWrap").innerHTML = `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+  fillComposer(); highlightNow();
+}
+$("notesWrap").addEventListener("click", e => {
+  const s = e.target.closest("[data-seek]"); if (s) { v.currentTime = +s.dataset.seek; return; }
+  const ed = e.target.closest("[data-edit]"); if (!ed) return;
+  const n = S.cur.notes.find(x => x.id === ed.dataset.edit); if (!n) return;
+  v.pause(); v.currentTime = n.t;
+  S.pending = { t:n.t, vals:{ ...n.vals }, editing:n.id }; $("note").value = n.text; fillComposer(); $("note").focus();
+});
+
+/* ---------------- transcript + video tab ---------------- */
+function renderTranscript() {
+  const cues = S.cur ? S.cur.captions : [];
+  if (!cues.length) { $("transWrap").innerHTML = `<p class="empty">No captions were saved for this video. (TikTok only provides them for some videos.)</p>`; return; }
+  $("transWrap").innerHTML = cues.map((c, i) => `<div class="cue" data-s="${c.start}" data-e="${c.end}"><button class="tm" data-seek="${c.start}">${fmt(c.start)}</button><span>${esc(c.text)}</span><button data-q="${i}" title="Put this line in your note and use its time">Quote</button></div>`).join("");
+}
+$("transWrap").addEventListener("click", e => {
+  const s = e.target.closest("[data-seek]"); if (s) { v.currentTime = +s.dataset.seek; return; }
+  const q = e.target.closest("[data-q]"); if (!q) return;
+  const c = S.cur.captions[+q.dataset.q];
+  if (S.pending.t == null) S.pending.t = c.start;
+  const box = $("note"); box.value = (box.value ? box.value + " " : "") + "\u201C" + c.text + "\u201D";
+  v.pause(); fillComposer(); box.focus();
+});
+function propControl(c) {
+  const val = ((S.cur && S.cur.props) || {})[c.id], tip = esc(c.definition || "");
+  if (c.type === "bool") return `<label class="chk" title="${tip}"><input type="checkbox" data-p="${c.id}" ${val === true ? "checked" : ""}><span>${esc(c.name)}</span></label>`;
+  if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}<input type="number" step="any" data-p="${c.id}" value="${val == null ? "" : esc(val)}"></label>`;
+  if (c.type === "choice") return `<label class="fld" title="${tip}">${esc(c.name)}<select data-p="${c.id}"><option value=""></option>${c.choices.map(x => `<option ${val === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`;
+  return `<label class="fld" title="${tip}">${esc(c.name)}<input type="text" data-p="${c.id}" value="${val == null ? "" : esc(val)}"></label>`;
+}
+function collectProps() {
+  const vals = {};
+  document.querySelectorAll("#propBox [data-p]").forEach(el => {
+    const v = el.type === "checkbox" ? (el.checked ? true : null) : el.value === "" ? null : (el.type === "number" ? Number(el.value) : el.value);
+    if (v != null) vals[el.dataset.p] = v;
+  });
+  return vals;
+}
+let propTimer;
+async function savePropsFor(d, key, vals) {
+  try {
+    const r = await api("/api/video-props", { v:key, vals });
+    d.props = r.props;
+    const e = S.library.find(x => x.key === key); if (e) e.props = r.props;
+    renderLibrary(); toast("Properties saved");
+  } catch (err) { toast(err.message); }
+}
+function renderVideoTab() {
+  const d = S.cur; if (!d) { $("videoTab").innerHTML = ""; return; }
+  const m = d.meta, sel = new Set(S.settings.metadata_fields || []);
+  const rows = (S.info.catalog || []).filter(c => sel.has(c.key)).map(c => {
+    const val = m[c.key], empty = val === "" || val == null;
+    let cell;
+    if (empty) cell = `<span style="color:var(--muted)">not available</span>`;
+    else if (c.key === "url" && /^https?:\/\//.test(val)) cell = `<a href="${esc(val)}" target="_blank" rel="noopener noreferrer">${esc(val)}</a>`;
+    else cell = esc(String(val) + (c.key === "posted_at" || c.key === "scraped_at" ? " UTC" : ""));
+    return `<dt>${esc(c.label)}</dt><dd>${cell}</dd>`;
+  }).join("");
+  $("videoTab").innerHTML = `${rows ? `<dl>${rows}</dl>` : `<p class="empty" style="padding:0">No metadata chosen.</p>`}
+  <div><button id="vtMeta" class="ghost" type="button">Choose which metadata to show and export...</button></div>
+  <div class="fld2"><span>Video properties</span><small>Describe the video as a whole. These save automatically and go in videos.csv.</small></div>
+  <div class="codes" id="propBox">${S.properties.map(propControl).join("") || `<span style="color:var(--muted)">No properties yet.</span>`}</div>
+  <div><button id="vtProps" class="ghost" type="button">Add or edit properties...</button></div>
+  <dl><dt>File</dt><dd><code>${esc(d.key)}</code></dd></dl>
+  <label class="fld2"><span>Your overall memo for this video</span><textarea id="memo" rows="6" placeholder="Anything about the video as a whole. It goes in videos.csv.">${esc(d.memo)}</textarea></label>
+  <label><input type="checkbox" id="done" ${d.done ? "checked" : ""}> I'm finished coding this video</label>`;
+  $("vtMeta").onclick = () => openMetaDialog(false);
+  $("vtProps").onclick = () => openCodebook("properties");
+  $("propBox").addEventListener("input", () => {
+    const vals = collectProps(), key = d.key;                // captured now, so switching videos can't mix them up
+    clearTimeout(propTimer); propTimer = setTimeout(() => savePropsFor(d, key, vals), 350);
+  });
+  $("memo").addEventListener("change", async () => { d.memo = $("memo").value; await api("/api/video-meta", { v:d.key, memo:d.memo }); toast("Memo saved"); });
+  $("done").addEventListener("change", async () => { d.done = $("done").checked; await api("/api/video-meta", { v:d.key, done:d.done }); const e = S.library.find(x => x.key === d.key); if (e) e.done = d.done; renderLibrary(); });
+}
+document.querySelectorAll("#right .tab").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#right .tab").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === b.dataset.p));
+}));
+
+/* ---------------- keyboard ---------------- */
+document.addEventListener("keydown", e => {
+  if (document.querySelector("dialog[open]")) return;
+  const tag = (e.target.tagName || "").toLowerCase(), typing = tag === "textarea" || (tag === "input" && e.target.type !== "checkbox") || tag === "select";
+  if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
+    const c = S.columns.find(x => x.type === "bool" && x.hotkey === +e.code.slice(5));
+    if (c) { e.preventDefault(); if (S.pending.t == null && S.cur) S.pending.t = v.currentTime; if (S.pending.vals[c.id]) delete S.pending.vals[c.id]; else S.pending.vals[c.id] = true; v.pause(); fillComposer(); }
+    return;
+  }
+  if (e.altKey && e.code === "KeyC") { e.preventDefault(); $("codeSearch").focus(); return; }
+  if (e.target === $("note")) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); saveNote(); }
+    else if (e.key === "Escape") { e.preventDefault(); cancelNote(); }
+    return;
+  }
+  if (typing || e.metaKey || e.ctrlKey) return;
+  if (e.key === "n" || e.key === "N") { e.preventDefault(); startNote(); }
+  else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); seekBy(-S.settings.seek_step); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); seekBy(S.settings.seek_step); }
+});
+
+/* ---------------- export, settings, codebook ---------------- */
+async function download(path, name) {
+  const r = await fetch(path, { headers:H }); const b = await r.blob();
+  const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+const menuItem = (id, path, name) => $(id).onclick = () => { $("dlMenu").open = false; download(path, name); };
+menuItem("dlVideos", "/api/export-videos", "videos.csv");
+menuItem("dlNotes", "/api/export", "coded_notes.csv");
+menuItem("dlBook", "/api/export-codebook", "codebook.csv");
+menuItem("dlAll", "/api/export-all", "coding_desk_export.zip");
+document.addEventListener("click", e => { if (!$("dlMenu").contains(e.target)) $("dlMenu").open = false; });
+function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = S.settings.coder_name || "(add your name in Settings)"; }
+$("btnSettings").onclick = () => {
+  const s = S.settings;
+  $("sCoder").value = s.coder_name; $("sSeek").value = s.seek_step; $("sLib").value = s.library_path;
+  $("sLibNow").textContent = "Using: " + S.info.library_path + (S.info.library_exists ? "" : "  (folder not found)");
+  $("sBool").value = s.empty_bool; $("sNum").value = s.empty_number; $("sText").value = s.empty_text;
+  $("sPause").checked = s.pause_on_typing; $("sResume").checked = s.resume_after_save; $("sRepeat").checked = !!s.repeat_video_info; $("sRollup").checked = s.rollup_codes !== false;
+  $("sMetaNow").textContent = (s.metadata_fields || []).length + " fields chosen";
+  $("dlgSettings").showModal();
+};
+$("sCancel").onclick = () => $("dlgSettings").close();
+$("sSave").onclick = async () => {
+  const before = S.info.library_path;
+  const r = await api("/api/settings", { coder_name:$("sCoder").value, seek_step:$("sSeek").value, library_path:$("sLib").value,
+    empty_bool:$("sBool").value, empty_number:$("sNum").value, empty_text:$("sText").value,
+    pause_on_typing:$("sPause").checked, resume_after_save:$("sResume").checked, repeat_video_info:$("sRepeat").checked, rollup_codes:$("sRollup").checked });
+  S.settings = r.settings; S.info.library_path = r.library_path; S.info.library_exists = r.library_exists;
+  $("dlgSettings").close(); renderFoot(); toast("Settings saved");
+  if (r.library_path !== before) { S.cur = null; v.removeAttribute("src"); v.load(); renderNotes(); await refreshLibrary(); }
+};
+let draft = { codes:[], fields:[], properties:[] }, kTab = "codes";
+const FIELD_TYPES = [["text","Text"],["number","Number"],["choice","Pick one"]];
+const PROP_TYPES = [["bool","Yes / no"],["text","Text"],["number","Number"],["choice","Pick one"]];
+const KHELP = {
+  codes: "Codes tag a moment with a theme, like Humor. Nest them to build levels (Humor > Dark humor). Give your most-used codes a hotkey. Coding a sub-code also counts toward its parent in your spreadsheets (you can turn that off in Settings).",
+  fields: "Note fields hold a typed answer for a moment: some text, a number, or a pick-one choice (like Speaker).",
+  properties: "Video properties describe the video as a whole, like whether it uses music or what its overall tone is. You fill them in once per video, in the \"This video\" tab."
+};
+const normDraft = () => { draft.codes = codeTree(draft.codes).map(t => t.col); draft.codes.forEach(c => { if (!draft.codes.some(p => p.id === c.parent)) c.parent = ""; }); };
+const depthOf = (c, byId) => { let d = 1, cur = c, n = 0; while (cur && cur.parent && byId[cur.parent] && n++ < 10) { d++; cur = byId[cur.parent]; } return d; };
+const heightOf = (c, list) => 1 + Math.max(0, ...list.filter(x => x.parent === c.id).map(x => heightOf(x, list)));
+function renderCols() {
+  ["Cols","Fields","Props"].forEach(k => $("kTab" + k).classList.toggle("on", ({Cols:"codes",Fields:"fields",Props:"properties"})[k] === kTab));
+  $("kHelp").textContent = KHELP[kTab];
+  $("colAdd").textContent = ({codes:"Add a code", fields:"Add a field", properties:"Add a property"})[kTab];
+  if (kTab === "codes") { normDraft(); renderCodeRows(); return; }
+  const list = draft[kTab], types = kTab === "fields" ? FIELD_TYPES : PROP_TYPES, nm = kTab === "fields" ? "Field name" : "Property name";
+  $("colList").innerHTML = list.map((c, i) => `<div class="colrow" data-i="${i}">
+    <input type="text" data-f="name" value="${esc(c.name)}" placeholder="${nm}">
+    <select data-f="type">${types.map(t => `<option value="${t[0]}" ${c.type === t[0] ? "selected" : ""}>${t[1]}</option>`).join("")}</select>
+    <input type="text" data-f="choices" value="${esc((c.choices || []).join(", "))}" placeholder="Choices, separated by commas" ${c.type === "choice" ? "" : "disabled"}>
+    <div class="btns"><button data-m="up" title="Move up">&uarr;</button><button data-m="down" title="Move down">&darr;</button><button data-m="del" title="Remove">&times;</button></div>
+    <input class="def" type="text" data-f="definition" value="${esc(c.definition || "")}" placeholder="Definition: what counts as this? (shown as a tooltip while coding)">
+  </div>`).join("") || `<p class="empty">Nothing here yet.</p>`;
+}
+function renderCodeRows() {
+  const byId = codeMap(draft.codes), tree = codeTree(draft.codes);
+  $("colList").innerHTML = tree.map(t => { const c = t.col; return `<div class="colrow code${t.depth ? " child" : ""}" data-id="${c.id}" style="margin-left:${t.depth * 22}px">
+    <input type="color" data-f="color" value="${colorOf(c, byId)}" title="${t.depth ? "Color (inherits from its parent until you change it)" : "Color"}">
+    <input type="text" data-f="name" value="${esc(c.name)}" placeholder="Code name">
+    <select data-f="hotkey" title="Hotkey"><option value="">no hotkey</option>${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${c.hotkey === n ? "selected" : ""}>Alt+${n}</option>`).join("")}</select>
+    <div class="btns"><button data-m="up" title="Move up">&uarr;</button><button data-m="down" title="Move down">&darr;</button><button data-m="out" title="Move up a level">&larr;</button><button data-m="in" title="Make it a sub-code of the code above">&rarr;</button><button data-m="sub" title="Add a sub-code">+</button><button data-m="del" title="Remove">&times;</button></div>
+    <input class="def" type="text" data-f="definition" value="${esc(c.definition || "")}" placeholder="Definition: what counts as this code? (shown as a tooltip while coding)">
+  </div>`; }).join("") || `<p class="empty">No codes yet. Add one, then nest others under it to make levels.</p>`;
+}
+function openCodebook(tab) {
+  draft = { codes: JSON.parse(JSON.stringify(codes())), fields: JSON.parse(JSON.stringify(fieldCols())), properties: JSON.parse(JSON.stringify(S.properties)) };
+  kTab = tab || "codes"; renderCols(); if (!$("dlgCols").open) $("dlgCols").showModal();
+}
+$("btnCodebook").onclick = () => openCodebook("codes");
+$("kTabCols").onclick = () => { kTab = "codes"; renderCols(); };
+$("kTabFields").onclick = () => { kTab = "fields"; renderCols(); };
+$("kTabProps").onclick = () => { kTab = "properties"; renderCols(); };
+$("colAdd").onclick = () => {
+  if (kTab === "codes") { draft.codes.push({ id:newId(), name:"New code", type:"bool", choices:[], definition:"", parent:"", color:nextColor(draft.codes), hotkey:null }); }
+  else draft[kTab].push({ id:"", name:"New " + (kTab === "fields" ? "field" : "property"), type: kTab === "fields" ? "text" : "bool", choices:[], definition:"" });
+  renderCols(); $("colList").lastElementChild && $("colList").lastElementChild.scrollIntoView({ block:"nearest" });
+};
+$("colList").addEventListener("input", e => {
+  const f = e.target.dataset.f; if (!f) return;
+  if (kTab === "codes") {
+    const c = draft.codes.find(x => x.id === e.target.closest(".colrow").dataset.id); if (!c) return;
+    if (f === "name") c.name = e.target.value; else if (f === "definition") c.definition = e.target.value;
+    return;
+  }
+  const row = e.target.closest(".colrow"), c = draft[kTab][+row.dataset.i];
+  if (f === "choices") c.choices = e.target.value.split(",").map(x => x.trim()).filter(Boolean); else c[f] = e.target.value;
+  if (f === "type") renderCols();
+});
+$("colList").addEventListener("change", e => {          // color and hotkey: applied when you finish choosing
+  if (kTab !== "codes") return;
+  const f = e.target.dataset.f, c = draft.codes.find(x => x.id === (e.target.closest(".colrow") || {dataset:{}}).dataset.id); if (!c) return;
+  if (f === "color") { c.color = e.target.value; renderCols(); }
+  else if (f === "hotkey") { const n = e.target.value ? +e.target.value : null; if (n) draft.codes.forEach(x => { if (x.hotkey === n) x.hotkey = null; }); c.hotkey = n; renderCols(); }
+});
+$("colList").addEventListener("click", e => {
+  const b = e.target.closest("[data-m]"); if (!b) return;
+  if (kTab !== "codes") {
+    const i = +b.closest(".colrow").dataset.i, list = draft[kTab];
+    if (b.dataset.m === "del") { if (confirm("Remove this? Answers already recorded for it stop appearing in your spreadsheets.")) list.splice(i, 1); }
+    else { const j = b.dataset.m === "up" ? i - 1 : i + 1; if (j >= 0 && j < list.length) [list[i], list[j]] = [list[j], list[i]]; }
+    renderCols(); return;
+  }
+  const L = draft.codes, id = b.closest(".colrow").dataset.id, me = L.find(c => c.id === id), byId = codeMap(L), m = b.dataset.m;
+  const sibs = L.filter(c => (c.parent || "") === (me.parent || ""));
+  const k = sibs.indexOf(me);
+  if (m === "up" && k > 0) { const o = sibs[k - 1], a = L.indexOf(me), z = L.indexOf(o); [L[a], L[z]] = [L[z], L[a]]; }
+  else if (m === "down" && k < sibs.length - 1) { const o = sibs[k + 1], a = L.indexOf(me), z = L.indexOf(o); [L[a], L[z]] = [L[z], L[a]]; }
+  else if (m === "in" && k > 0) {
+    const np = sibs[k - 1];
+    if (depthOf(np, byId) + heightOf(me, L) > MAX_DEPTH) { toast("Codes can be nested up to " + MAX_DEPTH + " levels"); return; }
+    me.parent = np.id; me.color = ""; L.splice(L.indexOf(me), 1); L.push(me);
+  }
+  else if (m === "out" && me.parent) { const p = byId[me.parent]; L.splice(L.indexOf(me), 1); me.parent = p.parent || ""; if (!me.parent && !me.color) me.color = nextColor(L.filter(c => !c.parent)); L.splice(L.indexOf(p) + 1, 0, me); }
+  else if (m === "sub") {
+    if (depthOf(me, byId) + 1 > MAX_DEPTH) { toast("Codes can be nested up to " + MAX_DEPTH + " levels"); return; }
+    L.push({ id:newId(), name:"New sub-code", type:"bool", choices:[], definition:"", parent:me.id, color:"", hotkey:null });
+  }
+  else if (m === "del") {
+    const kids = L.filter(c => c.parent === me.id);
+    if (confirm("Remove \u201c" + me.name + "\u201d?" + (kids.length ? " Its sub-codes move up a level." : "") + " Notes already coded with it stop showing it in your spreadsheets.")) { kids.forEach(c => c.parent = me.parent || ""); L.splice(L.indexOf(me), 1); }
+  }
+  renderCols();
+  if (m === "sub") { const rows = $("colList").querySelectorAll(".colrow"); const last = [...rows].find(r => r.dataset.id === L[L.length - 1].id); if (last) { last.scrollIntoView({ block:"nearest" }); last.querySelector('[data-f="name"]').select(); } }
+});
+$("colCancel").onclick = () => $("dlgCols").close();
+$("colSave").onclick = async () => {
+  normDraft();
+  const r = await api("/api/schema", { columns:[...draft.codes, ...draft.fields], properties:draft.properties });
+  S.columns = r.columns; S.properties = r.properties; $("dlgCols").close();
+  renderComposer(); renderNotes(); renderMarks(); renderVideoTab(); fillPropFilter(); renderLibrary(); toast("Codebook saved");
+};
+
+/* ---------------- metadata chooser (first run + any time later) ---------------- */
+const META = { first:false };
+function renderMetaChooser(selected) {
+  const groups = {};
+  for (const c of S.info.catalog) (groups[c.group] = groups[c.group] || []).push(c);
+  $("metaList").innerHTML = Object.entries(groups).map(([g, items]) => `<fieldset class="metagroup"><legend>${esc(g)}</legend><div class="metagrid">${items.map(c =>
+    `<label><input type="checkbox" data-m="${c.key}" ${selected.has(c.key) ? "checked" : ""}><span>${esc(c.label)}${c.hint ? `<small>${esc(c.hint)}</small>` : ""}</span></label>`).join("")}</div></fieldset>`).join("");
+  updateMetaCount();
+}
+function metaSelected() { return [...document.querySelectorAll("#metaList [data-m]")].filter(x => x.checked).map(x => x.dataset.m); }
+function updateMetaCount() { const n = metaSelected().length; $("metaCount").textContent = n + " selected"; }
+function applyPreset(keys) { const set = new Set(keys); document.querySelectorAll("#metaList [data-m]").forEach(x => x.checked = set.has(x.dataset.m)); updateMetaCount(); }
+$("metaList").addEventListener("change", updateMetaCount);
+$("pRec").onclick = () => applyPreset(S.info.presets.recommended);
+$("pMin").onclick = () => applyPreset(S.info.presets.minimal);
+$("pAll").onclick = () => applyPreset(S.info.presets.everything);
+$("pNone").onclick = () => applyPreset([]);
+function openMetaDialog(first) {
+  META.first = first;
+  $("metaWelcome").hidden = !first;
+  $("metaTitle").textContent = first ? "Welcome to Coding Desk" : "Metadata to show and export";
+  $("mName").value = S.settings.coder_name || "";
+  $("metaCancel").textContent = first ? "Use the recommended set" : "Cancel";
+  $("metaSave").textContent = first ? "Start coding" : "Save";
+  renderMetaChooser(new Set(S.settings.metadata_fields));
+  if (!$("dlgMeta").open) $("dlgMeta").showModal();
+}
+async function saveMeta(fields) {
+  const body = { metadata_fields: fields, setup_done: true };
+  if (META.first) body.coder_name = $("mName").value;
+  const r = await api("/api/settings", body);
+  S.settings = r.settings; $("dlgMeta").close(); renderFoot(); renderVideoTab();
+  toast(META.first ? "All set. Press N while a video plays to start coding." : "Saved. Your next spreadsheet download will include these columns.");
+}
+$("metaSave").onclick = () => saveMeta(metaSelected());
+$("metaCancel").onclick = () => { if (META.first) saveMeta(S.info.presets.recommended); else $("dlgMeta").close(); };
+$("btnMeta").onclick = () => openMetaDialog(false);
+$("sMeta").onclick = () => { $("dlgSettings").close(); openMetaDialog(false); };
+
+/* ---------------- start ---------------- */
+(async function boot() {
+  const st = await api("/api/state"); S.settings = st.settings; S.columns = st.columns; S.properties = st.properties; S.info = st;
+  renderComposer(); renderFoot(); renderNotes();
+  await refreshLibrary();
+  let last = null; try { last = localStorage.getItem("cd_last"); } catch (e) {}
+  const pick = S.library.find(x => x.key === last) || S.library[0];
+  if (pick) openVideo(pick.key);
+  if (!S.settings.setup_done) setTimeout(() => openMetaDialog(true), 300);
+  else if (!S.settings.coder_name) setTimeout(() => $("btnSettings").click(), 400);
+})();
+</script>
+</body>
+</html>
+'''
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CodingDesk/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _host_ok(self):
+        return (self.headers.get("Host") or "").split(":")[0].lower() in ("127.0.0.1", "localhost")
+
+    def _authed(self, query=None):
+        tok = self.headers.get("X-Token", "") or (query or {}).get("t", [""])[0]
+        return self._host_ok() and secrets.compare_digest(tok, TOKEN)
+
+    def _send(self, code, body, ctype="application/json", extra=None):
+        data = body if isinstance(body, bytes) else body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; media-src 'self'; connect-src 'self'; img-src 'self' data:")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False))
+
+    def _serve_file(self, path: Path):
+        size = path.stat().st_size
+        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng:
+            m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+            if m:
+                a, b = m.groups()
+                if a == "" and b:
+                    start = max(size - int(b), 0)
+                elif a:
+                    start = int(a)
+                    if b:
+                        end = min(int(b), size - 1)
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                code = 206
+        length = end - start + 1
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        if not self._host_ok():
+            return self._json({"error": "bad host"}, 403)
+        if u.path == "/":
+            return self._send(200, INDEX_HTML.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
+        if not self._authed(q):
+            return self._json({"error": "unauthorized"}, 403)
+        if u.path == "/media":
+            p = resolve_video((q.get("v") or [""])[0])
+            return self._serve_file(p) if p else self._json({"error": "not found"}, 404)
+        with lock:
+            if u.path == "/api/state":
+                root = library_root()
+                return self._json({"settings": state["settings"], "columns": state["columns"],
+                                   "library_path": str(root), "library_exists": root.is_dir(),
+                                   "data_dir": str(DATA_DIR), "properties": state["properties"],
+                                   "catalog": [{"key": k, "label": l, "group": g, "hint": h} for k, l, g, h in META_CATALOG],
+                                   "presets": META_PRESETS})
+            if u.path == "/api/library":
+                return self._json({"videos": scan_library()})
+            if u.path == "/api/video":
+                key = (q.get("v") or [""])[0]
+                p = resolve_video(key)
+                if not p:
+                    return self._json({"error": "video not found"}, 404)
+                v = state["videos"].get(key, {})
+                return self._json({"key": key, "meta": full_meta(p, library_root().resolve()),
+                                   "captions": captions_for(p), "notes": sorted(v.get("notes", []), key=lambda n: n["t"]),
+                                   "memo": v.get("memo", ""), "done": bool(v.get("done")), "props": v.get("props", {})})
+            if u.path == "/api/export":
+                return self._send(200, build_export(), "text/csv; charset=utf-8")
+            if u.path == "/api/export-videos":
+                return self._send(200, build_videos_export(), "text/csv; charset=utf-8")
+            if u.path == "/api/export-codebook":
+                return self._send(200, build_codebook(), "text/csv; charset=utf-8")
+            if u.path == "/api/export-all":
+                return self._send(200, build_zip(), "application/zip")
+        return self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        if not self._authed():
+            return self._json({"error": "unauthorized"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(min(n, 2_000_000)) or b"{}")
+        except Exception:
+            return self._json({"error": "bad json"}, 400)
+        path = urlparse(self.path).path
+        with lock:
+            if path == "/api/notes":
+                key, op = str(body.get("v", "")), body.get("op")
+                if not resolve_video(key):
+                    return self._json({"error": "video not found"}, 404)
+                v = state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False})
+                if op == "add":
+                    note = clean_note(body.get("note") or {})
+                    v["notes"].append(note)
+                elif op in ("update", "delete"):
+                    nid = str((body.get("note") or {}).get("id", ""))
+                    existing = next((x for x in v["notes"] if x["id"] == nid), None)
+                    if not existing:
+                        return self._json({"error": "note not found"}, 404)
+                    if op == "delete":
+                        v["notes"].remove(existing)
+                        note = existing
+                    else:
+                        note = clean_note(body["note"], existing)
+                else:
+                    return self._json({"error": "bad op"}, 400)
+                save_state()
+                return self._json({"note": note, "notes": sorted(v["notes"], key=lambda x: x["t"])})
+            if path == "/api/video-meta":
+                key = str(body.get("v", ""))
+                if not resolve_video(key):
+                    return self._json({"error": "video not found"}, 404)
+                v = state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False})
+                if "memo" in body:
+                    v["memo"] = str(body["memo"])[:20000]
+                if "done" in body:
+                    v["done"] = bool(body["done"])
+                save_state()
+                return self._json({"ok": True})
+            if path == "/api/schema":
+                out = {}
+                if "columns" in body:                       # only change what was sent
+                    state["columns"] = out["columns"] = clean_columns(body["columns"] or [], "c")
+                if "properties" in body:
+                    state["properties"] = out["properties"] = clean_columns(body["properties"] or [], "p")
+                save_state()
+                return self._json(out)
+            if path == "/api/video-props":
+                key = str(body.get("v", ""))
+                if not resolve_video(key):
+                    return self._json({"error": "video not found"}, 404)
+                v = state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False})
+                known = {pr["id"]: pr for pr in state["properties"]}
+                vals = {}
+                for pid, val in (body.get("vals") or {}).items():
+                    if pid in known:
+                        cv = clean_val(known[pid], val)
+                        if cv is not None:
+                            vals[pid] = cv
+                v["props"] = vals
+                save_state()
+                return self._json({"props": vals})
+            if path == "/api/settings":
+                s = state["settings"]
+                for k, v in body.items():
+                    if k in SETTING_RULES:
+                        if v in SETTING_RULES[k]:
+                            s[k] = v
+                    elif k in ("pause_on_typing", "resume_after_save", "setup_done", "repeat_video_info", "rollup_codes"):
+                        s[k] = bool(v)
+                    elif k == "metadata_fields":
+                        if isinstance(v, list):
+                            chosen = set(map(str, v))
+                            s[k] = [m for m in META_KEYS if m in chosen]      # canonical order, unknown names dropped
+                    elif k == "seek_step":
+                        try:
+                            s[k] = min(max(float(v), 0.5), 60)
+                        except (TypeError, ValueError):
+                            pass
+                    elif k in ("coder_name", "library_path"):
+                        s[k] = str(v).strip()[:300]
+                save_state()
+                root = library_root()
+                return self._json({"settings": s, "library_path": str(root), "library_exists": root.is_dir()})
+        return self._json({"error": "not found"}, 404)
+
+
+def main():
+    load_state()
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
+    url = f"http://{HOST}:{PORT}/"
+    print(f"\nCoding Desk running at {url}")
+    print(f"Videos from: {library_root()}")
+    print(f"Your coding is saved in: {DATA_DIR}\nPress Ctrl+C in this window to stop.\n")
+    if not os.environ.get("CD_NO_BROWSER"):
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("Stopped.")
+
+
+if __name__ == "__main__":
+    main()
