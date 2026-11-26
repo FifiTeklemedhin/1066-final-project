@@ -1,9 +1,58 @@
 ﻿column,type,choices,definition,applies_to,parent,hotkey
-Theme 1,yes/no,,,each note,,1
-Theme 2,yes/no,,,each note,,2
-Theme 3,yes/no,,,each note,,3
-humor,yes/no,,,each note,,
-tone description,text,,"upset, annoyed but Kinda weird",each note,,
+Framing,yes/no,,How the issue is packaged: which aspect is made salient (Entman 1993).,each note,,1
+Framing > Conflict / strategy,yes/no,,"Politics as a game or fight: who is winning, attacking, scheming, horse race.",each note,Framing,
+Framing > Threat to democracy,yes/no,,"Elections, rights or institutions portrayed as under attack or at risk of collapse.",each note,Framing,
+Framing > Election integrity / fraud,yes/no,,"Focus on cheating, illegal voting, rigging, or securing elections.",each note,Framing,
+Framing > Rights and access,yes/no,,"Focus on who gets to vote or participate; barriers, disenfranchisement, freedoms.",each note,Framing,
+Framing > Economic consequences,yes/no,,"Costs, prices, jobs, taxes, money in politics.",each note,Framing,
+Framing > Human interest,yes/no,,An individual person's story or experience carries the point.,each note,Framing,
+Polarizing rhetoric,yes/no,,Language that sorts people into opposed camps or raises the stakes of disagreement.,each note,,2
+Polarizing rhetoric > Us vs. them,yes/no,,Explicit in-group / out-group sorting.,each note,Polarizing rhetoric,
+Polarizing rhetoric > Us vs. them > Partisan label,yes/no,,"Out-group named by party or ideology: 'the left', 'MAGA', 'Democrats', 'conservatives'.",each note,Polarizing rhetoric > Us vs. them,
+Polarizing rhetoric > Us vs. them > Elites vs. the people,yes/no,,"Populist framing: corrupt elites, the establishment, 'they' against ordinary people.",each note,Polarizing rhetoric > Us vs. them,
+Polarizing rhetoric > Out-group derogation,yes/no,,"Disparaging the other side (incivility; Coe, Kenski & Rains 2014).",each note,Polarizing rhetoric,
+Polarizing rhetoric > Out-group derogation > Name-calling,yes/no,,Insulting labels for people or groups.,each note,Polarizing rhetoric > Out-group derogation,
+Polarizing rhetoric > Out-group derogation > Mockery / ridicule,yes/no,,Making the other side look stupid or laughable.,each note,Polarizing rhetoric > Out-group derogation,
+Polarizing rhetoric > Out-group derogation > Bad-faith motives,yes/no,,"Claims the other side is lying, scheming or acting with hidden malicious intent.",each note,Polarizing rhetoric > Out-group derogation,
+Polarizing rhetoric > Moralization,yes/no,,"Issue cast as right vs. wrong (Moral Foundations; Graham, Haidt & Nosek 2009).",each note,Polarizing rhetoric,
+Polarizing rhetoric > Moralization > Care / harm,yes/no,,"Protecting the vulnerable, suffering, cruelty.",each note,Polarizing rhetoric > Moralization,
+Polarizing rhetoric > Moralization > Fairness / cheating,yes/no,,"Rules, rigging, equal treatment, cheating.",each note,Polarizing rhetoric > Moralization,
+Polarizing rhetoric > Moralization > Loyalty / betrayal,yes/no,,"Patriotism, traitors, selling out the group or country.",each note,Polarizing rhetoric > Moralization,
+Polarizing rhetoric > Moralization > Liberty / oppression,yes/no,,"Freedom, tyranny, government overreach, control.",each note,Polarizing rhetoric > Moralization,
+Polarizing rhetoric > Existential stakes,yes/no,,"Catastrophizing: 'last election', 'end of the country', 'everything is on the line'.",each note,Polarizing rhetoric,
+Evidence and claims,yes/no,,How assertions are supported.,each note,,3
+Evidence and claims > Statistic or number,yes/no,,"A figure, percentage or count is cited.",each note,Evidence and claims,
+Evidence and claims > Cites a source or document,yes/no,,"Names a bill, study, news outlet, official, or shows a document or screenshot.",each note,Evidence and claims,
+Evidence and claims > Anecdote as evidence,yes/no,,A personal or second-hand story used to support a general claim.,each note,Evidence and claims,
+Evidence and claims > Unverified or misleading claim,yes/no,,"Factual claim that is unsupported, out of context, or contradicted by reliable sources.",each note,Evidence and claims,
+Evidence and claims > Correction / fact-check,yes/no,,Speaker corrects or debunks a claim.,each note,Evidence and claims,
+Emotional appeal,yes/no,,Emotion the speaker expresses or tries to evoke.,each note,,4
+Emotional appeal > Anger / outrage,yes/no,,"Indignation, disgust, fury.",each note,Emotional appeal,
+Emotional appeal > Fear / anxiety,yes/no,,"Threat, worry, alarm.",each note,Emotional appeal,
+Emotional appeal > Humor,yes/no,,Intended to be funny.,each note,Emotional appeal,
+Emotional appeal > Humor > Sarcasm / irony,yes/no,,Saying the opposite of what is meant to criticize.,each note,Emotional appeal > Humor,
+Emotional appeal > Humor > Satire / parody,yes/no,,Imitating or exaggerating a figure or genre to critique it.,each note,Emotional appeal > Humor,
+Emotional appeal > Hope / solidarity,yes/no,,"Optimism, togetherness, empowerment.",each note,Emotional appeal,
+Mobilization,yes/no,,Asks the audience to do something.,each note,,5
+Mobilization > Vote or register,yes/no,,"Calls to vote, register, check registration, or get IDs.",each note,Mobilization,
+Mobilization > Engage with the content,yes/no,,"Like, follow, share, comment, 'part 2'.",each note,Mobilization,
+Mobilization > Contact officials / protest,yes/no,,"Call your representative, sign, march, boycott.",each note,Mobilization,
+Platform vernacular,yes/no,,Short-form video conventions (Abidin 2021).,each note,,6
+Platform vernacular > Direct address,yes/no,,Speaker talks straight to the camera / viewer.,each note,Platform vernacular,
+"Platform vernacular > Stitch, duet or reaction",yes/no,,Responds to or reuses another clip.,each note,Platform vernacular,
+Platform vernacular > Text overlay carries meaning,yes/no,,On-screen text adds or changes the message.,each note,Platform vernacular,
+"Platform vernacular > Trend, meme or sound",yes/no,,"Uses a recognizable trend format, meme template or trending audio.",each note,Platform vernacular,
+Bridging,yes/no,,Depolarizing moves.,each note,,7
+Bridging > Acknowledges the other side,yes/no,,"Grants a point, shows empathy, or represents opponents fairly.",each note,Bridging,
+Bridging > Common ground / civility,yes/no,,Appeals to shared values or calls for respectful disagreement.,each note,Bridging,
+Speaker,pick one,Creator; Politician; News anchor or clip; Ordinary person; Voiceover; Unclear,Who is speaking at this moment.,each note,,
+Intensity,number,,"How strong the coded rhetoric is here, 1 (mild) to 5 (extreme).",each note,,
+Key quote,text,,Verbatim words that justify the codes (from captions where possible).,each note,,
+Primary issue,pick one,Voting and election rules; Candidates and campaigns; Immigration; Economy; Democracy and institutions; Culture war; Non-political; Other,The main topic of the whole video.,whole video,,
+Creator type,pick one,Individual creator; News outlet; Politician or campaign; Advocacy group; Government; Other,Who made or posted the video.,whole video,,
+Apparent political lean,pick one,Left; Center-left; Center; Center-right; Right; Unclear,Lean the video itself expresses (not a guess about the person).,whole video,,
+Format,pick one,Talking head; News clip; Skit; Stitch or reaction; Street interview; Montage or slideshow; Other,Dominant production format.,whole video,,
+Overall polarization,number,,"Coder's overall judgment, 1 (bridging) to 5 (highly polarizing).",whole video,,
 Uses music,yes/no,,Music or a trending sound is part of the video,whole video,,
 AI-generated or AI voice,yes/no,,"Any sign that images, video or the voice were made with AI",whole video,,
 Emotional tone,pick one,Neutral; Humorous; Angry; Sad; Hopeful; Other,The overall emotional feel,whole video,,

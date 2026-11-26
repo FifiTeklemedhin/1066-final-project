@@ -695,7 +695,10 @@ def download_video(job, url, vid, opts, with_comments):
         with_comments = False
         job["last_error"] = ""
         full = extract_and_download(job, url, opts, False)
-    if full is None:
+    if full is None or job.get("skip_reason"):
+        # yt-dlp still returns the details of a video its filter rejected (too long, livestream), it just doesn't
+        # download it. Treat that as a skip, so no folder or "ok" row is made for a video that isn't there.
+        shutil.rmtree(INCOMING / str(vid), ignore_errors=True)
         raise SkipVideo(job.get("skip_reason") or "skipped by filter")
     if full.get("entries"):
         full = next(iter(full["entries"]))

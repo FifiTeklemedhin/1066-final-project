@@ -1,0 +1,81 @@
+{
+  "id": "7712318311307971871",
+  "subtitles": {
+    "eng-US": [
+      {
+        "url": "https://v16m-webapp.tiktokcdn-us.com/2169d8657cbebb096ca01f7f65c9b91d/6b0b10d2/video/tos/useast8/tos-useast8-v-0068-tx2/4751ecee2e8f4ef2bf0bb502be737341/?a=1988&bti=ODszNWYuMDE6&&bt=6303&ft=aEKq_qT0mIoPD12RW.jS3wU4ELAbMeF~O5&mime_type=video_mp4&rc=amVrb2s5cjt0ZjMzaTczNEBpamVrb2s5cjt0ZjMzaTczNEA2LmNiMmRrYzBhLS1kMTJzYSM2LmNiMmRrYzBhLS1kMTJzcw%3D%3D&l=2026112617342555E7ABE0FC9FC6130EB2&btag=e00048000",
+        "ext": "json"
+      },
+      {
+        "url": "https://v16m-webapp.tiktokcdn-us.com/826649137d3b49b41863f257f83d2885/6b0b10d2/video/tos/useast8/tos-useast8-v-0068-tx2/e889219f1e534da69db923aa8da4f7b5/?a=1988&bti=ODszNWYuMDE6&&bt=6303&ft=aEKq_qT0mIoPD12RW.jS3wU4ELAbMeF~O5&mime_type=video_mp4&rc=amVrb2s5cjt0ZjMzaTczNEBpamVrb2s5cjt0ZjMzaTczNEA2LmNiMmRrYzBhLS1kMTJzYSM2LmNiMmRrYzBhLS1kMTJzcw%3D%3D&l=2026112617342555E7ABE0FC9FC6130EB2&btag=e00048000",
+        "ext": "vtt",
+        "filepath": "/Users/fifi/Desktop/CS 1066/1066-final-project/coding-desk/library/tiktok/6753565545351676934/7712318311307971871.eng-US.vtt"
+      }
+    ]
+  },
+  "channel": "Harry Sisson",
+  "channel_id": "MS4wLjABAAAAw8qUycx5YfSoZCYJVu0mrHR_4YicRpMkXbDSZZyD4nQSMTMeyciODRnbOqLp2P0E",
+  "uploader": "harryjsisson",
+  "uploader_id": "6753565545351676934",
+  "channel_url": "https://www.tiktok.com/@MS4wLjABAAAAw8qUycx5YfSoZCYJVu0mrHR_4YicRpMkXbDSZZyD4nQSMTMeyciODRnbOqLp2P0E",
+  "uploader_url": "https://www.tiktok.com/@harryjsisson",
+  "track": "original sound",
+  "artists": [
+    "Harry Sisson"
+  ],
+  "duration": 48,
+  "title": "11/25",
+  "description": "11/25",
+  "timestamp": 1795664047,
+  "view_count": 162200,
+  "like_count": 22400,
+  "repost_count": 1314,
+  "comment_count": 1209,
+  "save_count": 1876,
+  "webpage_url": "https://www.tiktok.com/@harryjsisson/video/7712318311307971871",
+  "original_url": "https://www.tiktok.com/@harryjsisson/video/7712318311307971871",
+  "webpage_url_basename": "7712318311307971871",
+  "webpage_url_domain": "tiktok.com",
+  "extractor": "TikTok",
+  "extractor_key": "TikTok",
+  "playlist": null,
+  "playlist_index": null,
+  "thumbnail": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/o8WonxBTIir8GVLieq1CHBLAgIzVqQgvAAdiMI~tplv-tiktokx-origin.image?dr=9636&x-expires=1795885200&x-signature=VTrdIsWkEyPCZqL0GNZLP%2B3nUl8%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+  "display_id": "7712318311307971871",
+  "fulltitle": "11/25",
+  "duration_string": "48",
+  "upload_date": "20261126",
+  "release_year": null,
+  "artist": "Harry Sisson",
+  "requested_subtitles": {
+    "eng-US": {
+      "url": "https://v16m-webapp.tiktokcdn-us.com/826649137d3b49b41863f257f83d2885/6b0b10d2/video/tos/useast8/tos-useast8-v-0068-tx2/e889219f1e534da69db923aa8da4f7b5/?a=1988&bti=ODszNWYuMDE6&&bt=6303&ft=aEKq_qT0mIoPD12RW.jS3wU4ELAbMeF~O5&mime_type=video_mp4&rc=amVrb2s5cjt0ZjMzaTczNEBpamVrb2s5cjt0ZjMzaTczNEA2LmNiMmRrYzBhLS1kMTJzYSM2LmNiMmRrYzBhLS1kMTJzcw%3D%3D&l=2026112617342555E7ABE0FC9FC6130EB2&btag=e00048000",
+      "ext": "vtt",
+      "filepath": "/Users/fifi/Desktop/CS 1066/1066-final-project/coding-desk/library/tiktok/6753565545351676934/7712318311307971871.eng-US.vtt"
+    }
+  },
+  "_has_drm": null,
+  "epoch": 1795714467,
+  "ext": "mp4",
+  "vcodec": "h265",
+  "acodec": "aac",
+  "format_id": "bytevc1_1080p_889902-1",
+  "tbr": 889,
+  "quality": 3,
+  "format_note": null,
+  "preference": -1,
+  "filesize": 5395031,
+  "width": 1080,
+  "height": 1920,
+  "url": "https://v19-webapp-prime.us.tiktok.com/video/tos/useast8/tos-useast8-pve-0068-tx2/oEpAImqjSIp06gDhIKAFWD7eQfW4WiECrgeiPA/?a=1988&bti=ODszNWYuMDE6&&bt=869&ft=aEeq8qT0mIoPD12RW.jS3wU4ELAbMeF~O5&mime_type=video_mp4&rc=NWQ6NWlkNGgzMzw1Nmc6ZUBpamVrb2s5cjt0ZjMzaTczNEAtM14zMGA0XjAxXjUwLTUuYSM2LmNiMmRrYzBhLS1kMTJzcw%3D%3D&expire=1795887314&l=2026112617342555E7ABE0FC9FC6130EB2&ply_type=2&policy=2&signature=28735946e89a5c5a423cff6e8051d048&tk=tt_chain_token&btag=e00088000",
+  "protocol": "https",
+  "video_ext": "mp4",
+  "audio_ext": "none",
+  "vbr": null,
+  "abr": null,
+  "resolution": "1080x1920",
+  "dynamic_range": "SDR",
+  "aspect_ratio": 0.56,
+  "cookies": "ttwid=1%7CrxOiVoJkcoqpaJzN2UGXW7eopzVhHiAJ_M9VnXWBnnE%7C1795714465%7Cfb2d882a1e844139fbc0c6e1243cc9d56967c9c456d9cc2e6f40d91ea2b75628; Domain=.tiktok.com; Path=/; Secure; Expires=1826818465; tt_csrf_token=TokXBcyQ--f7ztH662De1yfrk8pliehb21Sk; Domain=.tiktok.com; Path=/; Secure; tt_chain_token=\"QiEcM513rBkVortmqeBlfw==\"; Domain=.tiktok.com; Path=/; Secure; Expires=1811266466",
+  "format": "bytevc1_1080p_889902-1 - 1080x1920"
+}

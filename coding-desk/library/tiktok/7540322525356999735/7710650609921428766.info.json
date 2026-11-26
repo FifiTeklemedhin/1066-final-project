@@ -1,0 +1,77 @@
+{
+  "id": "7710650609921428766",
+  "subtitles": {
+    "eng-US": [
+      {
+        "url": "https://v16m-webapp.tiktokcdn-us.com/631032358fc37c0a8fe735dec966a72d/6b0b10e2/video/tos/useast5/tos-useast5-v-0068-tx/ed7c9dd634cb49a4899376cb9f2b1786/?a=1988&bti=ODszNWYuMDE6&&bt=2982&ft=aEKq_qT0mIoPD12Vt.jS3wU7OLAbMeF~O5&mime_type=video_mp4&rc=ampleXI5cnZ1ZjMzZzczNEBpampleXI5cnZ1ZjMzZzczNEBpLTZzMmRrai1hLS1kMS9zYSNpLTZzMmRrai1hLS1kMS9zcw%3D%3D&l=202611261735135734FBD3264DB813F89B&btag=e00078000",
+        "ext": "vtt",
+        "filepath": "/Users/fifi/Desktop/CS 1066/1066-final-project/coding-desk/library/tiktok/7540322525356999735/7710650609921428766.eng-US.vtt"
+      }
+    ]
+  },
+  "channel": "The White House",
+  "channel_id": "MS4wLjABAAAAo6Jiczys2MyORMi_kg6kADoMivJpOFKrEhQ1MVO2pTDvcFzn6qgB3HPA051jiK9E",
+  "uploader": "whitehouse",
+  "uploader_id": "7540322525356999735",
+  "channel_url": "https://www.tiktok.com/@MS4wLjABAAAAo6Jiczys2MyORMi_kg6kADoMivJpOFKrEhQ1MVO2pTDvcFzn6qgB3HPA051jiK9E",
+  "uploader_url": "https://www.tiktok.com/@whitehouse",
+  "track": "original sound",
+  "artists": [
+    "The White House"
+  ],
+  "duration": 16,
+  "title": "Fentanyl coming into America is DOWN ",
+  "description": "Fentanyl coming into America is DOWN ",
+  "timestamp": 1795275774,
+  "view_count": 569400,
+  "like_count": 39300,
+  "repost_count": 7168,
+  "comment_count": 1973,
+  "save_count": 2526,
+  "webpage_url": "https://www.tiktok.com/@whitehouse/video/7710650609921428766",
+  "original_url": "https://www.tiktok.com/@whitehouse/video/7710650609921428766",
+  "webpage_url_basename": "7710650609921428766",
+  "webpage_url_domain": "tiktok.com",
+  "extractor": "TikTok",
+  "extractor_key": "TikTok",
+  "playlist": null,
+  "playlist_index": null,
+  "thumbnail": "https://p19-common-sign.tiktokcdn-us.com/tos-useast5-p-0068-tx/owQFrEBwIlRSgt6yVfxfBIbKrALv9DBRAAEgAD~tplv-tiktokx-origin.image?dr=9636&x-expires=1795885200&x-signature=5MnWADnq4c9X3iTN1v24Z1DhpxE%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+  "display_id": "7710650609921428766",
+  "fulltitle": "Fentanyl coming into America is DOWN ",
+  "duration_string": "16",
+  "upload_date": "20261121",
+  "release_year": null,
+  "artist": "The White House",
+  "requested_subtitles": {
+    "eng-US": {
+      "url": "https://v16m-webapp.tiktokcdn-us.com/631032358fc37c0a8fe735dec966a72d/6b0b10e2/video/tos/useast5/tos-useast5-v-0068-tx/ed7c9dd634cb49a4899376cb9f2b1786/?a=1988&bti=ODszNWYuMDE6&&bt=2982&ft=aEKq_qT0mIoPD12Vt.jS3wU7OLAbMeF~O5&mime_type=video_mp4&rc=ampleXI5cnZ1ZjMzZzczNEBpampleXI5cnZ1ZjMzZzczNEBpLTZzMmRrai1hLS1kMS9zYSNpLTZzMmRrai1hLS1kMS9zcw%3D%3D&l=202611261735135734FBD3264DB813F89B&btag=e00078000",
+      "ext": "vtt",
+      "filepath": "/Users/fifi/Desktop/CS 1066/1066-final-project/coding-desk/library/tiktok/7540322525356999735/7710650609921428766.eng-US.vtt"
+    }
+  },
+  "_has_drm": null,
+  "epoch": 1795714514,
+  "ext": "mp4",
+  "vcodec": "h265",
+  "acodec": "aac",
+  "format_id": "bytevc1_1080p_725674-1",
+  "tbr": 725,
+  "quality": 3,
+  "format_note": null,
+  "preference": -1,
+  "filesize": 1529178,
+  "width": 1080,
+  "height": 1920,
+  "url": "https://v19-webapp-prime.us.tiktok.com/video/tos/useast5/tos-useast5-ve-0068c004-tx/oESDrBUdEUBQEmFgrbQAKvbfftxRByEABIDV9w/?a=1988&bti=ODszNWYuMDE6&&bt=708&ft=aEeq8qT0mIoPD12Vt.jS3wU7OLAbMeF~O5&mime_type=video_mp4&rc=PDw8OTM2NmZoOTNoZDg3NUBpampleXI5cnZ1ZjMzZzczNEAxLzA0LmE0Xy8xMy01L2MtYSNpLTZzMmRrai1hLS1kMS9zcw%3D%3D&expire=1795887330&l=202611261735135734FBD3264DB813F89B&ply_type=2&policy=2&signature=1cff60d63013c9e9ab95e2160f2806ef&tk=tt_chain_token&btag=e000b8000",
+  "protocol": "https",
+  "video_ext": "mp4",
+  "audio_ext": "none",
+  "vbr": null,
+  "abr": null,
+  "resolution": "1080x1920",
+  "dynamic_range": "SDR",
+  "aspect_ratio": 0.56,
+  "cookies": "ttwid=1%7C2YsW3bE3ri-XCrBs7wlckJQUsjMcr6pwJzro_5wJirA%7C1795714513%7C345d98e769375fa57a96f2cc4490344bcbf8d1b287d808f4bc2acbafb48a883f; Domain=.tiktok.com; Path=/; Secure; Expires=1826818513; tt_csrf_token=iCuPr8cH-QDe63A29wa4VJJquQ9uKiUYiS0A; Domain=.tiktok.com; Path=/; Secure; tt_chain_token=\"cCzCSMUwkvtHTlAFSeuyig==\"; Domain=.tiktok.com; Path=/; Secure; Expires=1811266514",
+  "format": "bytevc1_1080p_725674-1 - 1080x1920"
+}
