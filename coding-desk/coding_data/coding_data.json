@@ -1,7 +1,7 @@
 {
  "settings": {
   "coder_name": "Fifi",
-  "library_path": "/Users/fifi/Desktop/CS 1066/1066-final-project/tiktok-collector/downloads",
+  "library_path": "",
   "empty_bool": "0",
   "empty_number": "blank",
   "empty_text": "blank",
@@ -117,7 +117,7 @@
   }
  ],
  "videos": {
-  "6794901038924923909/7627160009872379158.mp4": {
+  "tiktok/6794901038924923909/7627160009872379158.mp4": {
    "notes": [
     {
      "id": "616974f3",

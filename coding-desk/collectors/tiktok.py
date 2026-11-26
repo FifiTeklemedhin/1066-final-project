@@ -1,16 +1,11 @@
-#!/usr/bin/env python3
 """
-TikTok Collector (v2: now with comments) - a small local web app.
+TikTok collection for Coding Desk (formerly the separate TikTok Collector app).
 
-Paste TikTok links (videos, @profiles, #hashtag pages, short links). It saves each
-video + its details into ./downloads, one row per video in metadata.csv, and
-(optionally) the comments into comments.csv.
+Paste TikTok links (videos, @profiles, #hashtag pages, short links). Each video and its details
+are saved into library/tiktok/<creator>/, one row per video in library/tiktok/metadata.csv, and
+(optionally) the comments into library/tiktok/comments.csv.
 
-Safety design:
-  * Runs ONLY on your own computer (127.0.0.1). Nothing is exposed to the network.
   * Only accepts tiktok.com links.
-  * Every request needs a random per-launch token and a localhost Host header,
-    so other websites open in your browser can't talk to it.
   * Videos: the open-source library yt-dlp. No logins.
   * Comments: opens a SEPARATE Chrome window with its own private profile folder
     (./browser-profile). You log in there yourself; this program never sees your
@@ -26,26 +21,22 @@ import subprocess
 import sys
 import threading
 import time
-import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 try:
     import yt_dlp
-except ImportError:
-    print("yt-dlp is not installed. Run the start script (start.command / start.bat) instead.")
-    sys.exit(1)
+except ImportError:          # Coding Desk still runs; the Collect tab explains how to install it
+    yt_dlp = None
 
-HOST = "127.0.0.1"
-PORT = int(os.environ.get("TTC_PORT", "8765"))
-ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "downloads"
+APP_DIR = Path(__file__).resolve().parent.parent
+ROOT = APP_DIR / "library" / "tiktok"       # videos sit in ROOT/<creator>/ next to the spreadsheets
+OUT = ROOT
 CSV_PATH = ROOT / "metadata.csv"
 COMMENTS_CSV = ROOT / "comments.csv"
 COMMENTS_LOG = ROOT / "comments_done.txt"
-PROFILE_DIR = ROOT / "browser-profile"
-TOKEN = secrets.token_urlsafe(24)
+PROFILE_DIR = APP_DIR / "browser-profile"
+HIDDEN_JOB_KEYS = ("opts",)
 
 ALLOWED_HOSTS = {"tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com", "m.tiktok.com"}
 
@@ -518,299 +509,97 @@ def worker_loop():
             run_job(pending[0])
 
 
-# ---------------------------------------------------------------- web
-INDEX_HTML = r'''<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TikTok Collector</title>
-<style>
-  :root {
-    --bg: #eef1f4; --panel: #ffffff; --ink: #14202b; --muted: #5a6876; --line: #cbd3db;
-    --accent: #0e7c86; --accent-ink: #ffffff; --ok: #1d7a46; --bad: #b4412f; --warn: #8a6100;
-    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-    --sans: "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#10171d; --panel:#18222b; --ink:#e6edf3; --muted:#9aa8b5; --line:#2b3948; --accent:#37b4bf; --accent-ink:#06191b; --ok:#4cc486; --bad:#ef8a78; --warn:#e0b04a; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); line-height:1.5; }
-  main { max-width: 900px; margin: 0 auto; padding: 40px 20px 80px; }
-  h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
-  .sub { color: var(--muted); margin: 0 0 28px; max-width: 62ch; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 22px; }
-  label.big { display:block; font-weight:600; margin-bottom:8px; }
-  textarea {
-    width:100%; min-height: 130px; resize: vertical; padding: 12px 14px; font: 14px/1.5 var(--mono);
-    color: var(--ink); background: var(--bg); border:1px solid var(--line); border-radius: 8px;
-  }
-  textarea:focus, input:focus, select:focus, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
-  .opts { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; margin: 16px 0 6px; font-size: 14px; }
-  .opts label { display:flex; gap:8px; align-items:flex-start; }
-  .opts input[type=checkbox] { margin-top: 4px; }
-  .opts .num { display:flex; gap:8px; align-items:center; }
-  input[type=number] { width: 72px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font: inherit; }
-  small.hint { display:block; color: var(--muted); font-size: 12.5px; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top: 16px; }
-  button { font: inherit; font-weight:600; padding: 10px 18px; border-radius: 8px; border:1px solid var(--line); background: var(--panel); color: var(--ink); cursor:pointer; }
-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .msg { font-size: 14px; color: var(--bad); margin-top: 10px; min-height: 1.2em; }
-  h2 { font-size: 17px; margin: 0 0 12px; }
-  .job { border-top: 1px solid var(--line); padding: 14px 0; }
-  .job:first-of-type { border-top: 0; padding-top: 0; }
-  .jobhead { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:14px; }
-  .pill { font-size: 12.5px; padding: 2px 10px; border-radius: 99px; border:1px solid var(--line); color: var(--muted); }
-  .pill.running { color: var(--accent); border-color: var(--accent); }
-  .pill.finished { color: var(--ok); border-color: var(--ok); }
-  .pill.cancelled { color: var(--warn); border-color: var(--warn); }
-  .current { font: 12.5px var(--mono); color: var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:4px; }
-  table { width:100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
-  td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
-  td.st { white-space: nowrap; font-weight: 600; width: 1%; }
-  td.st.ok { color: var(--ok); } td.st.fail { color: var(--bad); } td.st.skip { color: var(--muted); }
-  td.id { font-family: var(--mono); color: var(--muted); white-space:nowrap; width:1%; }
-  .empty { color: var(--muted); font-size: 14px; }
-  .foot { color: var(--muted); font-size: 13px; }
-  .foot code { font-family: var(--mono); font-size: 12.5px; }
-  details { margin-top: 10px; font-size: 14px; }
-  summary { cursor: pointer; color: var(--accent); }
-</style>
-</head>
-<body>
-<main>
-  <h1>TikTok Collector</h1>
-  <p class="sub">Paste TikTok links and this saves each video, its details, and a row in one spreadsheet. Everything stays on this computer.</p>
-
-  <section class="panel">
-    <label class="big" for="urls">TikTok links, one per line</label>
-    <textarea id="urls" placeholder="https://www.tiktok.com/@username/video/1234567890&#10;https://www.tiktok.com/@username&#10;https://www.tiktok.com/tag/midterms2026&#10;https://vm.tiktok.com/AbCdEf/"></textarea>
-    <div class="opts">
-      <label><input type="checkbox" id="captions"><span>Also save captions when TikTok provides them<small class="hint">Many videos have none; you'll still get the description text.</small></span></label>
-      <label><input type="checkbox" id="skip" checked><span>Skip videos I've already collected<small class="hint">Safe to re-run the same list.</small></span></label>
-      <label><input type="checkbox" id="cookies"><span>Use my Chrome login to reduce blocking<small class="hint">Off by default. Reads cookies from Chrome on this computer only. May ask for your computer password.</small></span></label>
-      <label><input type="checkbox" id="comments"><span>Also collect comments<small class="hint">Opens a separate Chrome window. The first time, log in to TikTok there (use a research account, not your personal one). Comments go to comments.csv.</small></span></label>
-      <div class="num"><span>Max comments per video</span><input type="number" id="maxc" value="200" min="1" max="5000"></div>
-      <div class="num"><span>Max videos per profile or tag page</span><input type="number" id="limit" value="30" min="1" max="500"></div>
-      <div class="num"><span>Pause between videos (seconds)</span><input type="number" id="delay" value="3" min="1" max="30"></div>
-    </div>
-    <div class="row">
-      <button class="primary" id="go">Start collecting</button>
-      <button id="folder">Open downloads folder</button>
-      <button id="csv">Download metadata.csv</button>
-      <button id="ccsv">Download comments.csv</button>
-    </div>
-    <div class="msg" id="msg" role="alert"></div>
-  </section>
-
-  <section class="panel">
-    <h2>Progress</h2>
-    <div id="jobs"><p class="empty">Nothing running yet. Paste links above and press Start collecting.</p></div>
-  </section>
-
-  <p class="foot" id="foot"></p>
-  <p class="foot" id="where"></p>
-  <details>
-    <summary>If downloads keep failing</summary>
-    <p class="foot">TikTok blocks automated requests often and changes its site without notice. Try, in order: (1) tick the Chrome login box; (2) raise the pause to 6–10 seconds; (3) quit and re-run the start script, which updates the downloader; (4) collect fewer videos at once. For comments: if the Chrome window shows a puzzle or login prompt, solve it there, then start again; finished videos are skipped.</p>
-  </details>
-</main>
-
-<script>
-const TOKEN = "__TOKEN__";
-const H = { "X-Token": TOKEN, "Content-Type": "application/json" };
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? { headers: H } : { method: "POST", headers: H, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || ("Request failed (" + r.status + ")"));
-  return j;
-}
-
-$("go").onclick = async () => {
-  $("msg").textContent = "";
-  try {
-    const res = await api("/api/start", {
-      urls: $("urls").value,
-      opts: { captions: $("captions").checked, skip_existing: $("skip").checked, cookies: $("cookies").checked,
-              limit: +$("limit").value, delay: +$("delay").value,
-              comments: $("comments").checked, max_comments: +$("maxc").value }
-    });
-    if (res.rejected && res.rejected.length) $("msg").textContent = res.rejected.length + " link(s) ignored because they aren't tiktok.com links.";
-    $("urls").value = "";
-    poll();
-  } catch (e) { $("msg").textContent = e.message; }
-};
-$("folder").onclick = () => api("/api/open-folder", {}).catch(e => $("msg").textContent = e.message);
-async function grab(path, name) {
-  try {
-    const r = await fetch(path, { headers: H });
-    const blob = await r.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = name; a.click();
-    URL.revokeObjectURL(a.href);
-  } catch (e) { $("msg").textContent = e.message; }
-}
-$("csv").onclick = () => grab("/api/csv", "metadata.csv");
-$("ccsv").onclick = () => grab("/api/comments-csv", "comments.csv");
-
-function renderJobs(list) {
-  if (!list.length) return;
-  $("jobs").innerHTML = list.slice().reverse().map(j => {
-    const rows = j.items.slice(-12).reverse().map(i => {
-      const cls = i.status === "ok" ? "ok" : i.status.startsWith("failed") ? "fail" : "skip";
-      return `<tr><td class="st ${cls}">${esc(i.status === "ok" ? "Saved" : i.status.startsWith("failed") ? "Failed" : "Skipped")}</td><td class="id">${esc(i.id)}</td><td>${esc(i.status.startsWith("failed") ? i.status.slice(8) : i.desc)}</td></tr>`;
-    }).join("");
-    const active = j.status === "running" || j.status === "queued";
-    return `<div class="job">
-      <div class="jobhead">
-        <span><strong>${esc(j.urls.length)} link${j.urls.length > 1 ? "s" : ""}</strong> started ${esc(j.created)} · ${esc(j.done)} processed, ${esc(j.failed)} failed</span>
-        <span>${active ? `<button onclick="cancelJob('${j.id}')">Stop</button> ` : ""}<span class="pill ${esc(j.status)}">${esc(j.status)}</span></span>
-      </div>
-      ${j.current ? `<div class="current">${esc(j.current)}</div>` : ""}
-      ${j.note ? `<small class="hint">${esc(j.note)}</small>` : ""}
-      ${rows ? `<table>${rows}</table>` : ""}
-    </div>`;
-  }).join("");
-}
-window.cancelJob = id => api("/api/cancel", { id }).then(poll);
-
-async function poll() {
-  try {
-    const j = await api("/api/jobs");
-    renderJobs(j.jobs);
-    $("foot").textContent = j.csv_rows + " video row" + (j.csv_rows === 1 ? "" : "s") + " in metadata.csv · " + j.comment_rows + " comment row" + (j.comment_rows === 1 ? "" : "s") + " in comments.csv";
-  } catch (e) { $("foot").textContent = "Lost connection to the local app. Is the terminal window still open?"; }
-}
-api("/api/info").then(i => { $("where").innerHTML = `Saving to <code>${esc(i.folder)}</code> · downloader version ${esc(i.yt_dlp)}`; poll(); });
-setInterval(poll, 1500);
-</script>
-</body>
-</html>
-'''
+# ---------------------------------------------------------------- used by Coding Desk
+_worker_started = False
 
 
-class Handler(BaseHTTPRequestHandler):
-    server_version = "TTC/2.0"
-
-    def log_message(self, *a): pass
-
-    def _host_ok(self):
-        h = (self.headers.get("Host") or "").split(":")[0].lower()
-        return h in ("127.0.0.1", "localhost")
-
-    def _send(self, code, body, ctype="application/json"):
-        data = body if isinstance(body, bytes) else body.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _authed(self):
-        return self._host_ok() and secrets.compare_digest(self.headers.get("X-Token", ""), TOKEN)
-
-    def do_GET(self):
-        if not self._host_ok():
-            return self._send(403, '{"error":"bad host"}')
-        path = urlparse(self.path).path
-        if path == "/":
-            return self._send(200, INDEX_HTML.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
-        if not self._authed():
-            return self._send(403, '{"error":"unauthorized"}')
-        if path == "/api/jobs":
-            with lock:
-                out = [{k: v for k, v in jobs[j].items() if k != "opts"} for j in job_order[-20:]]
-            return self._send(200, json.dumps({"jobs": out, "csv_rows": count_rows(CSV_PATH), "comment_rows": count_rows(COMMENTS_CSV)}))
-        if path == "/api/csv":
-            ensure_csv()
-            return self._send(200, CSV_PATH.read_bytes(), "text/csv; charset=utf-8")
-        if path == "/api/comments-csv":
-            ensure_csv(COMMENTS_CSV, COMMENT_FIELDS)
-            return self._send(200, COMMENTS_CSV.read_bytes(), "text/csv; charset=utf-8")
-        if path == "/api/info":
-            return self._send(200, json.dumps({"folder": str(OUT), "csv": str(CSV_PATH), "yt_dlp": yt_dlp.version.__version__}))
-        return self._send(404, '{"error":"not found"}')
-
-    def do_POST(self):
-        if not self._authed():
-            return self._send(403, '{"error":"unauthorized"}')
-        path = urlparse(self.path).path
-        try:
-            n = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(min(n, 200_000)) or b"{}")
-        except Exception:
-            return self._send(400, '{"error":"bad json"}')
-
-        if path == "/api/start":
-            raw = body.get("urls", "")
-            urls = [u.strip() for u in re.split(r"[\s,]+", raw) if u.strip()]
-            good = [u for u in urls if is_tiktok_url(u)]
-            bad = [u for u in urls if not is_tiktok_url(u)]
-            if not good:
-                return self._send(400, json.dumps({"error": "No valid tiktok.com links found.", "rejected": bad}))
-            if len(good) > 500:
-                return self._send(400, '{"error":"Max 500 links per batch."}')
-            o = body.get("opts", {})
-            opts = {
-                "delay": min(max(int(o.get("delay", 3)), 1), 30),
-                "limit": min(max(int(o.get("limit", 0) or 0), 0), 500) or None,
-                "captions": bool(o.get("captions")),
-                "cookies": bool(o.get("cookies")),
-                "skip_existing": bool(o.get("skip_existing", True)),
-                "comments": bool(o.get("comments")),
-                "max_comments": min(max(int(o.get("max_comments", 200) or 200), 1), 5000),
-            }
-            jid = secrets.token_hex(4)
-            job = {"id": jid, "urls": good, "opts": opts, "status": "queued", "items": [], "done": 0,
-                   "failed": 0, "current": "", "note": "", "cancel": False, "last_error": "",
-                   "created": time.strftime("%H:%M:%S")}
-            with lock:
-                jobs[jid] = job
-                job_order.append(jid)
-            queue_event.set()
-            return self._send(200, json.dumps({"id": jid, "accepted": len(good), "rejected": bad}))
-
-        if path == "/api/cancel":
-            with lock:
-                j = jobs.get(body.get("id"))
-                if j: j["cancel"] = True
-            return self._send(200, "{}")
-
-        if path == "/api/open-folder":
-            OUT.mkdir(exist_ok=True)
-            try:
-                if sys.platform == "darwin": subprocess.Popen(["open", str(OUT)])
-                elif sys.platform.startswith("win"): os.startfile(str(OUT))  # noqa
-                else: subprocess.Popen(["xdg-open", str(OUT)])
-            except Exception:
-                pass
-            return self._send(200, "{}")
-        return self._send(404, '{"error":"not found"}')
+def available() -> bool:
+    return yt_dlp is not None
 
 
-def main():
-    OUT.mkdir(exist_ok=True)
+def ensure_worker():
+    global _worker_started
+    with lock:
+        if _worker_started:
+            return
+        _worker_started = True
+    ROOT.mkdir(parents=True, exist_ok=True)
     ensure_csv()
+    _on_start()
     threading.Thread(target=worker_loop, daemon=True).start()
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
-    url = f"http://{HOST}:{PORT}/"
-    print(f"\nTikTok Collector running at {url}")
-    print(f"Saving to: {OUT}\nPress Ctrl+C in this window to stop.\n")
-    if not os.environ.get("TTC_NO_BROWSER"):
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+
+
+def jobs_view():
+    with lock:
+        out = [{k: v for k, v in jobs[j].items() if k not in HIDDEN_JOB_KEYS} for j in job_order[-20:]]
+    return {"jobs": out, "csv_rows": count_rows(CSV_PATH), "comment_rows": count_rows(COMMENTS_CSV)}
+
+
+def cancel(jid):
+    with lock:
+        j = jobs.get(jid)
+        if j:
+            j["cancel"] = True
+
+
+def csv_bytes() -> bytes:
+    ensure_csv()
+    return CSV_PATH.read_bytes()
+
+
+def comments_bytes() -> bytes:
+    ensure_csv(COMMENTS_CSV, COMMENT_FIELDS)
+    return COMMENTS_CSV.read_bytes()
+
+
+def open_folder():
+    ROOT.mkdir(parents=True, exist_ok=True)
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        print("Stopped.")
+        if sys.platform == "darwin": subprocess.Popen(["open", str(ROOT)])
+        elif sys.platform.startswith("win"): os.startfile(str(ROOT))  # noqa
+        else: subprocess.Popen(["xdg-open", str(ROOT)])
+    except Exception:
+        pass
 
 
-if __name__ == "__main__":
-    main()
+def _queue(job):
+    ensure_worker()
+    with lock:
+        jobs[job["id"]] = job
+        job_order.append(job["id"])
+    queue_event.set()
+
+
+def _on_start():
+    pass
+
+
+def info():
+    return {"folder": str(ROOT), "yt_dlp": yt_dlp.version.__version__ if yt_dlp else "", "warnings": []}
+
+
+def start(body):
+    """(http_status, response) for a request to start collecting."""
+    raw = str(body.get("urls", ""))
+    urls = [u.strip() for u in re.split(r"[\s,]+", raw) if u.strip()]
+    good = [u for u in urls if is_tiktok_url(u)]
+    bad = [u for u in urls if not is_tiktok_url(u)]
+    if not good:
+        return 400, {"error": "No valid tiktok.com links found.", "rejected": bad}
+    if len(good) > 500:
+        return 400, {"error": "Max 500 links per batch."}
+    o = body.get("opts", {})
+    opts = {
+        "delay": min(max(int(o.get("delay", 3)), 1), 30),
+        "limit": min(max(int(o.get("limit", 0) or 0), 0), 500) or None,
+        "captions": bool(o.get("captions")),
+        "cookies": bool(o.get("cookies")),
+        "skip_existing": bool(o.get("skip_existing", True)),
+        "comments": bool(o.get("comments")),
+        "max_comments": min(max(int(o.get("max_comments", 200) or 200), 1), 5000),
+    }
+    jid = secrets.token_hex(4)
+    _queue({"id": jid, "urls": good, "opts": opts, "status": "queued", "items": [], "done": 0,
+            "failed": 0, "current": "", "note": "", "cancel": False, "last_error": "",
+            "created": time.strftime("%H:%M:%S")})
+    return 200, {"id": jid, "accepted": len(good), "rejected": bad}

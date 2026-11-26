@@ -1,16 +1,38 @@
 Coding Desk
 ===========
-Watch a video, pause, type a note, and it is coded into a spreadsheet.
+Collect TikTok and YouTube videos, then watch, pause, type a note, and it is coded into a spreadsheet.
+One app, two tabs at the top: Collect and Code.
 
-1. Unzip this folder next to your tiktok-collector and/or youtube-collector folders.
-   It looks for their "downloads" folders on its own (TikTok first, then YouTube).
-   Otherwise open Settings and type the videos folder.
-2. Mac: double-click coding.command   (if it says "no appropriate access privileges",
-   run  chmod +x coding.command  once; if macOS blocks it: right-click > Open > Open)
-   Windows: double-click coding.bat
-   Nothing to install beyond Python 3.
+Starting it
+  Mac: double-click coding.command   (if it says "no appropriate access privileges",
+       run  chmod +x coding.command  once; if macOS blocks it: right-click > Open > Open)
+  Windows: double-click coding.bat
+  A page opens in your browser. Close the terminal window to stop.
 
-Coding:
+  You need Python 3.10 or newer (https://www.python.org/downloads/). For YouTube you also need
+  Node.js (https://nodejs.org, the LTS installer); the Collect tab warns you if it can't find it.
+  The first start installs the video downloader for you (about a minute). Coding alone works on any
+  Python 3, so if collecting can't be set up, the Code tab still works.
+
+Collect tab
+  Pick TikTok or YouTube, paste links (or, for YouTube, type search keywords), press Start collecting.
+  TikTok links that work: a video, a profile (https://www.tiktok.com/@name), a hashtag page, a collection,
+  a sound page, or a vm.tiktok.com short link.
+  YouTube links that work: a video, a Short, a channel, a channel's Shorts or Streams tab, a playlist,
+  or a youtu.be short link.
+  New videos appear in the Code tab automatically.
+
+  Everything is saved in the library folder:
+    library/tiktok/<creator>/<video id>.mp4            the video, plus <video id>.info.json (every field TikTok gave)
+    library/tiktok/metadata.csv, comments.csv          one row per video / per comment
+    library/youtube/<channel>/<posted date-time>/      video.mp4, details.json, captions, transcript.txt, comments.csv
+    library/youtube/metadata.csv, comments.csv
+
+  Comments: YouTube needs no login. TikTok opens a separate Chrome window the first time; log in there
+  (use a research account, not your personal one). That login stays in the browser-profile folder.
+  Please check your school's and the platforms' rules on collecting data before large pulls.
+
+Code tab
   N, or just start typing   pause the video and capture the time
   Alt+C                     find or create a code (type: Humor > Dark humor to make a sub-code)
   Enter                     save the note (Shift+Enter = new line, Esc = cancel)
@@ -18,14 +40,17 @@ Coding:
   Space, left/right arrows  play/pause, jump
   Codebook button           build your codes as a tree (colors, hotkeys, levels like Humor > Dark humor),
                             add typed note fields, and video properties (uses music? AI? tone?)
-  Settings                  your name, and what an empty box is saved as (0 / FALSE / no / blank, NA ...)
+  Settings                  your name, what an empty box is saved as (0 / FALSE / no / blank, NA ...),
+                            and, if you want, a different videos folder to code instead of the library
 
-Your work autosaves to coding_data/ (with a backup copy). It always keeps three spreadsheets up to date there:
+Your coding autosaves to coding_data/ (with a backup copy). It always keeps three spreadsheets up to date there:
   videos.csv       one row per video: its metadata, your video properties, memo, progress
   coded_notes.csv  one row per coded moment: timestamp, note and your codes
   codebook.csv     what every column means
 Join coded_notes.csv to videos.csv on the video_folder column. In coded_notes.csv a 'codes' column lists
 exactly what you picked, and each code has a 1/0 column (a sub-code also marks its parent unless you turn
-that off in Settings). The Download button in the app gets any of
-them, or all three in one zip. (Settings can also copy each video's info onto every note row if you want
-one flat sheet.) Coding Desk reads one videos folder at a time. It runs only on your own computer.
+that off in Settings). The Download button in the app gets any of them, or all three in one zip.
+(Settings can also copy each video's info onto every note row if you want one flat sheet.)
+
+Safety: it only listens on your own computer, needs a random per-launch key, refuses requests from other
+websites, only accepts tiktok.com and youtube.com links, and runs no logins of its own.

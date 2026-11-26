@@ -1,1 +1,12 @@
-# Coding Desk needs nothing beyond Python 3.8 or newer. There is nothing to install.
+# Coding Desk. Installed automatically by coding.command / coding.bat.
+# Coding itself needs nothing beyond Python. These are for the Collect tab (downloading TikTok and YouTube videos).
+# To install by hand:  pip install -r requirements.txt
+#
+# The version floor on yt-dlp is deliberate. Python 3.9 can only install an old yt-dlp that YouTube has
+# outgrown; with this floor, pip refuses to install it and says so, instead of quietly giving you a broken one.
+yt-dlp[default,curl-cffi]>=2026.1.1
+
+# Joins YouTube's separate video and audio files. Bundles its own ffmpeg, so you don't need Homebrew for it.
+imageio-ffmpeg>=0.5.1
+
+# TikTok comments use Playwright, which installs itself the first time you tick "Also collect comments".

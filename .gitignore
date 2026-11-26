@@ -26,3 +26,6 @@ coding-desk/coding-desk/
 
 # Symlink to a local ffmpeg binary inside .venv
 **/.tools/
+
+# Partial downloads while YouTube collecting runs
+**/.incoming/

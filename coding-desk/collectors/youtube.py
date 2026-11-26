@@ -1,21 +1,16 @@
-#!/usr/bin/env python3
 """
-YouTube Collector - a small local web app (sister of TikTok Collector).
+YouTube collection for Coding Desk (formerly the separate YouTube Collector app).
 
 Paste YouTube links (videos, Shorts, channels, playlists) or search by keyword. It saves
 each video, its details, captions, a plain-text transcript and (optionally) the comments.
 
-  downloads/<channel handle>/<posted date-time, UTC>/video.mp4
-                                                     details.json   everything YouTube told us
-                                                     captions.en.vtt, transcript.txt
-                                                     comments.csv   (when you collect comments)
-  metadata.csv   one row per video          comments.csv   every comment together
+  library/youtube/<channel handle>/<posted date-time, UTC>/video.mp4
+                                                           details.json   everything YouTube told us
+                                                           captions.en.vtt, transcript.txt
+                                                           comments.csv   (when you collect comments)
+  library/youtube/metadata.csv   one row per video     library/youtube/comments.csv   every comment together
 
-Safety design:
-  * Runs ONLY on your own computer (127.0.0.1). Nothing is exposed to the network.
   * Only accepts youtube.com / youtu.be links (searches are built by the app itself).
-  * Every request needs a random per-launch token and a localhost Host header,
-    so other websites open in your browser can't talk to it.
   * Uses the open-source library yt-dlp. No logins; your Chrome cookies are used only
     if you tick the box. No shell commands are built from anything you type.
 """
@@ -29,28 +24,24 @@ import subprocess
 import sys
 import threading
 import time
-import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 try:
     import yt_dlp
-except ImportError:
-    print("yt-dlp is not installed. Run the start script (start.command / start.bat) instead.")
-    sys.exit(1)
+except ImportError:          # Coding Desk still runs; the Collect tab explains how to install it
+    yt_dlp = None
 
-HOST = "127.0.0.1"
-PORT = int(os.environ.get("YTC_PORT", "8767"))
-ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "downloads"
+APP_DIR = Path(__file__).resolve().parent.parent
+ROOT = APP_DIR / "library" / "youtube"      # videos sit in ROOT/<channel>/<post time>/ next to the spreadsheets
+OUT = ROOT
 INCOMING = OUT / ".incoming"   # temporary download area; videos are moved out of here
 CSV_PATH = ROOT / "metadata.csv"
 COMMENTS_CSV = ROOT / "comments.csv"
 COMMENTS_LOG = ROOT / "comments_done.txt"
 CAPTIONS_LOG = ROOT / "captions_done.txt"
-TOOLS = ROOT / ".tools"
-TOKEN = secrets.token_urlsafe(24)
+TOOLS = APP_DIR / ".tools"
+HIDDEN_JOB_KEYS = ("opts", "skip_reason", "limits", "warnings", "format_summary")
 
 YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
 
@@ -201,7 +192,7 @@ def env_warnings():
     return out
 
 
-ENV_WARNINGS = env_warnings()
+ENV_WARNINGS = env_warnings() if yt_dlp else []
 
 
 # ---------------------------------------------------------------- helpers
@@ -913,348 +904,116 @@ def worker_loop():
             run_job(pending[0])
 
 
-# ---------------------------------------------------------------- web
-INDEX_HTML = r'''<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YouTube Collector</title>
-<style>
-  :root {
-    --bg: #eef1f4; --panel: #ffffff; --ink: #14202b; --muted: #5a6876; --line: #cbd3db;
-    --accent: #0e7c86; --accent-ink: #ffffff; --ok: #1d7a46; --bad: #b4412f; --warn: #8a6100;
-    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-    --sans: "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#10171d; --panel:#18222b; --ink:#e6edf3; --muted:#9aa8b5; --line:#2b3948; --accent:#37b4bf; --accent-ink:#06191b; --ok:#4cc486; --bad:#ef8a78; --warn:#e0b04a; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); line-height:1.5; }
-  main { max-width: 900px; margin: 0 auto; padding: 40px 20px 80px; }
-  h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
-  .sub { color: var(--muted); margin: 0 0 28px; max-width: 62ch; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 22px; }
-  label.big { display:block; font-weight:600; margin-bottom:8px; }
-  textarea {
-    width:100%; min-height: 130px; resize: vertical; padding: 12px 14px; font: 14px/1.5 var(--mono);
-    color: var(--ink); background: var(--bg); border:1px solid var(--line); border-radius: 8px;
-  }
-  textarea:focus, input:focus, select:focus, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
-  .opts { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; margin: 16px 0 6px; font-size: 14px; }
-  .opts label { display:flex; gap:8px; align-items:flex-start; }
-  .opts input[type=checkbox] { margin-top: 4px; }
-  .opts .num { display:flex; gap:8px; align-items:center; }
-  input[type=number] { width: 72px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font: inherit; }
-  small.hint { display:block; color: var(--muted); font-size: 12.5px; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top: 16px; }
-  button { font: inherit; font-weight:600; padding: 10px 18px; border-radius: 8px; border:1px solid var(--line); background: var(--panel); color: var(--ink); cursor:pointer; }
-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .banner { border:1px solid var(--warn); color:var(--warn); background:color-mix(in srgb, var(--warn) 10%, transparent); border-radius:10px; padding:12px 16px; margin-bottom:18px; font-size:14px; }
-  input[type=text] { padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:inherit; }
-  .search { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:14px; font-size:14px; }
-  .search input[type=text] { flex:1; min-width:220px; }
-  .search label { display:flex; gap:6px; align-items:center; }
-  select { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:inherit; }
-  .msg { font-size: 14px; color: var(--bad); margin-top: 10px; min-height: 1.2em; }
-  h2 { font-size: 17px; margin: 0 0 12px; }
-  .job { border-top: 1px solid var(--line); padding: 14px 0; }
-  .job:first-of-type { border-top: 0; padding-top: 0; }
-  .jobhead { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:14px; }
-  .pill { font-size: 12.5px; padding: 2px 10px; border-radius: 99px; border:1px solid var(--line); color: var(--muted); }
-  .pill.running { color: var(--accent); border-color: var(--accent); }
-  .pill.finished { color: var(--ok); border-color: var(--ok); }
-  .pill.cancelled { color: var(--warn); border-color: var(--warn); }
-  .current { font: 12.5px var(--mono); color: var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:4px; }
-  table { width:100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
-  td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
-  td.st { white-space: nowrap; font-weight: 600; width: 1%; }
-  td.st.ok { color: var(--ok); } td.st.fail { color: var(--bad); } td.st.skip { color: var(--muted); }
-  td.id { font-family: var(--mono); color: var(--muted); white-space:nowrap; width:1%; }
-  .empty { color: var(--muted); font-size: 14px; }
-  .foot { color: var(--muted); font-size: 13px; }
-  .foot code { font-family: var(--mono); font-size: 12.5px; }
-  details { margin-top: 10px; font-size: 14px; }
-  summary { cursor: pointer; color: var(--accent); }
-</style>
-</head>
-<body>
-<main>
-  <div id="jsbanner" class="banner" hidden role="alert"></div>
-  <h1>YouTube Collector</h1>
-  <p class="sub">Paste YouTube links, or search by keyword. This saves each video, its details, captions and transcript, and a row in one spreadsheet. Everything stays on this computer.</p>
-
-  <section class="panel">
-    <label class="big" for="urls">YouTube links, one per line</label>
-    <textarea id="urls" placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/shorts/...&#10;https://www.youtube.com/@channelname&#10;https://www.youtube.com/playlist?list=...&#10;https://youtu.be/..."></textarea>
-    <div class="search">
-      <label for="sq" style="font-weight:600">Or search YouTube for</label>
-      <input type="text" id="sq" placeholder="e.g. SAVE Act married women">
-      <span>up to</span><input type="number" id="sn" value="20" min="1" max="200">
-      <label><input type="checkbox" id="sdate"> newest first</label>
-    </div>
-    <div class="opts">
-      <label><input type="checkbox" id="captions" checked><span>Also save captions and a plain-text transcript<small class="hint">Uses YouTube's own captions, including auto-generated ones.</small></span></label>
-      <div class="num"><span>Caption languages</span><input type="text" id="langs" value="en" style="width:90px"></div>
-      <label><input type="checkbox" id="comments"><span>Also collect comments<small class="hint">Saved to comments.csv and to each video's folder. No login needed.</small></span></label>
-      <div class="num"><span>Max comments per video</span><input type="number" id="maxc" value="200" min="1" max="10000" style="width:84px"></div>
-      <div class="num"><span>Which comments</span><select id="csort"><option value="top">Top (most popular first)</option><option value="new">Newest first</option></select></div>
-      <label><input type="checkbox" id="replies"><span>Include replies<small class="hint">Up to 20 per comment. Counts toward the max above.</small></span></label>
-      <div class="num"><span>Video quality</span><select id="quality"><option value="720">Up to 720p</option><option value="480">Up to 480p</option><option value="360">360p (smallest)</option></select></div>
-      <div class="num"><span>Skip videos longer than (minutes, 0 = no limit)</span><input type="number" id="maxmin" value="60" min="0" max="1000"></div>
-      <div class="num"><span>Max videos per channel, playlist or search</span><input type="number" id="limit" value="30" min="1" max="500"></div>
-      <div class="num"><span>Pause between videos (seconds)</span><input type="number" id="delay" value="3" min="1" max="30"></div>
-      <label><input type="checkbox" id="skip" checked><span>Skip videos I've already collected<small class="hint">Safe to re-run the same list.</small></span></label>
-      <label><input type="checkbox" id="cookies"><span>Use my Chrome login (only if YouTube asks you to sign in)<small class="hint">Off by default. Reads cookies from Chrome on this computer only. Use a research account, not your personal one.</small></span></label>
-    </div>
-    <div class="row">
-      <button class="primary" id="go">Start collecting</button>
-      <button id="folder">Open downloads folder</button>
-      <button id="csv">Download metadata.csv</button>
-      <button id="ccsv">Download comments.csv</button>
-    </div>
-    <div class="msg" id="msg" role="alert"></div>
-  </section>
-
-  <section class="panel">
-    <h2>Progress</h2>
-    <div id="jobs"><p class="empty">Nothing running yet. Paste links or type keywords above and press Start collecting.</p></div>
-  </section>
-
-  <p class="foot" id="foot"></p>
-  <p class="foot" id="where"></p>
-  <details>
-    <summary>If downloads keep failing</summary>
-    <p class="foot">YouTube changes often and sometimes asks automated tools to prove they're not a bot. Try, in order: (1) quit and re-run the start script and answer y to update the downloader; (2) make sure Node.js is installed (nodejs.org); (3) raise the pause to 6&ndash;10 seconds and collect fewer videos at once; (4) tick the Chrome login box; (5) wait a while, or switch networks. Cloud servers and VPNs are blocked far more often than home internet.</p>
-  </details>
-</main>
-
-<script>
-const TOKEN = "__TOKEN__";
-const H = { "X-Token": TOKEN, "Content-Type": "application/json" };
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? { headers: H } : { method: "POST", headers: H, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || ("Request failed (" + r.status + ")"));
-  return j;
-}
-
-$("go").onclick = async () => {
-  $("msg").textContent = "";
-  try {
-    const res = await api("/api/start", {
-      urls: $("urls").value,
-      opts: { captions: $("captions").checked, caption_langs: $("langs").value, skip_existing: $("skip").checked, cookies: $("cookies").checked,
-              limit: +$("limit").value, delay: +$("delay").value, comments: $("comments").checked, max_comments: +$("maxc").value,
-              comment_sort: $("csort").value, replies: $("replies").checked, quality: +$("quality").value, max_minutes: +$("maxmin").value },
-      search: { q: $("sq").value, n: +$("sn").value, by_date: $("sdate").checked }
-    });
-    if (res.rejected && res.rejected.length) $("msg").textContent = res.rejected.length + " link(s) ignored because they aren't youtube.com links.";
-    $("urls").value = ""; $("sq").value = "";
-    poll();
-  } catch (e) { $("msg").textContent = e.message; }
-};
-$("folder").onclick = () => api("/api/open-folder", {}).catch(e => $("msg").textContent = e.message);
-async function grab(path, name) {
-  try {
-    const r = await fetch(path, { headers: H });
-    const blob = await r.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = name; a.click();
-    URL.revokeObjectURL(a.href);
-  } catch (e) { $("msg").textContent = e.message; }
-}
-$("csv").onclick = () => grab("/api/csv", "metadata.csv");
-$("ccsv").onclick = () => grab("/api/comments-csv", "comments.csv");
-
-function renderJobs(list) {
-  if (!list.length) return;
-  $("jobs").innerHTML = list.slice().reverse().map(j => {
-    const rows = j.items.slice(-12).reverse().map(i => {
-      const failed = i.status.startsWith("failed");
-      const cls = failed ? "fail" : ["ok","comments-only","captions-only","updated"].includes(i.status) ? "ok" : "skip";
-      const label = failed ? "Failed" : i.status === "ok" ? "Saved" : i.status === "comments-only" ? "Comments added" : i.status === "captions-only" ? "Captions added" : i.status === "updated" ? "Updated" : "Skipped";
-      const where = i.file ? `<br><small class="hint">${esc(i.file)}</small>` : "";
-      const reason = i.status.startsWith("skipped (") ? i.status.slice(9, -1) : "";
-      const text = failed ? i.status.slice(8) : reason ? reason + (i.desc ? " \u00b7 " + i.desc : "") : i.desc;
-      return `<tr><td class="st ${cls}">${label}</td><td class="id">${esc(i.id)}</td><td>${esc(text)}${where}</td></tr>`;
-    }).join("");
-    const active = j.status === "running" || j.status === "queued";
-    return `<div class="job">
-      <div class="jobhead">
-        <span><strong>${esc(j.urls.length)} link${j.urls.length > 1 ? "s" : ""}</strong> started ${esc(j.created)} · ${esc(j.done)} processed, ${esc(j.failed)} failed</span>
-        <span>${active ? `<button onclick="cancelJob('${j.id}')">Stop</button> ` : ""}<span class="pill ${esc(j.status)}">${esc(j.status)}</span></span>
-      </div>
-      ${j.current ? `<div class="current">${esc(j.current)}</div>` : ""}
-      ${j.note ? `<small class="hint">${esc(j.note)}</small>` : ""}
-      ${rows ? `<table>${rows}</table>` : ""}
-    </div>`;
-  }).join("");
-}
-window.cancelJob = id => api("/api/cancel", { id }).then(poll);
-
-async function poll() {
-  try {
-    const j = await api("/api/jobs");
-    renderJobs(j.jobs);
-    $("foot").textContent = j.csv_rows + " video row" + (j.csv_rows === 1 ? "" : "s") + " in metadata.csv · " + j.comment_rows + " comment row" + (j.comment_rows === 1 ? "" : "s") + " in comments.csv";
-  } catch (e) { $("foot").textContent = "Lost connection to the local app. Is the terminal window still open?"; }
-}
-api("/api/info").then(i => { if (i.warnings && i.warnings.length) { $("jsbanner").hidden = false; $("jsbanner").innerHTML = i.warnings.map(w => "<div>" + esc(w) + "</div>").join(""); } $("where").innerHTML = `Saving to <code>${esc(i.folder)}</code> · downloader version ${esc(i.yt_dlp)}`; poll(); });
-setInterval(poll, 1500);
-</script>
-</body>
-</html>
-'''
+# ---------------------------------------------------------------- used by Coding Desk
+_worker_started = False
 
 
-class Handler(BaseHTTPRequestHandler):
-    server_version = "YTC/1.0"
-
-    def log_message(self, *a): pass
-
-    def _host_ok(self):
-        return (self.headers.get("Host") or "").split(":")[0].lower() in ("127.0.0.1", "localhost")
-
-    def _send(self, code, body, ctype="application/json"):
-        data = body if isinstance(body, bytes) else body.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _authed(self):
-        return self._host_ok() and secrets.compare_digest(self.headers.get("X-Token", ""), TOKEN)
-
-    def do_GET(self):
-        if not self._host_ok():
-            return self._send(403, '{"error":"bad host"}')
-        path = urlparse(self.path).path
-        if path == "/":
-            return self._send(200, INDEX_HTML.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
-        if not self._authed():
-            return self._send(403, '{"error":"unauthorized"}')
-        if path == "/api/jobs":
-            with lock:
-                out = [{k: v for k, v in jobs[j].items() if k not in ("opts", "skip_reason", "limits", "warnings", "format_summary")} for j in job_order[-20:]]
-            return self._send(200, json.dumps({"jobs": out, "csv_rows": count_rows(CSV_PATH), "comment_rows": count_rows(COMMENTS_CSV)}))
-        if path == "/api/csv":
-            ensure_csv()
-            return self._send(200, CSV_PATH.read_bytes(), "text/csv; charset=utf-8")
-        if path == "/api/comments-csv":
-            ensure_csv(COMMENTS_CSV, COMMENT_FIELDS)
-            return self._send(200, COMMENTS_CSV.read_bytes(), "text/csv; charset=utf-8")
-        if path == "/api/info":
-            return self._send(200, json.dumps({"folder": str(OUT), "yt_dlp": yt_dlp.version.__version__,
-                                               "js_warning": JS_WARNING, "warnings": ENV_WARNINGS, "python": ".".join(map(str, py_version())),
-                                               "js": sorted(JS_RUNTIMES), "ffmpeg": bool(FFMPEG_DIR)}))
-        return self._send(404, '{"error":"not found"}')
-
-    def do_POST(self):
-        if not self._authed():
-            return self._send(403, '{"error":"unauthorized"}')
-        path = urlparse(self.path).path
-        try:
-            n = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(min(n, 200_000)) or b"{}")
-        except Exception:
-            return self._send(400, '{"error":"bad json"}')
-
-        if path == "/api/start":
-            raw = [u.strip() for u in re.split(r"[\s,]+", body.get("urls", "")) if u.strip()]
-            good, bad = [], []
-            for u in raw:
-                nu = normalize_url(u)
-                (good if nu else bad).append(nu or u)
-            s = body.get("search") or {}
-            q = re.sub(r"\s+", " ", str(s.get("q", ""))).strip()[:200]
-            limits = {}
-            if q:
-                k = min(max(int(s.get("n", 20) or 20), 1), 200)
-                if s.get("by_date"):   # newest first, videos only (a search-results URL with a sort filter)
-                    su = "https://www.youtube.com/results?" + urlencode({"search_query": q, "sp": "CAISAhAB"})
-                else:
-                    su = f"ytsearch{k}:{q}"
-                good.append(su)
-                limits[su] = k
-            if not good:
-                return self._send(400, json.dumps({"error": "Paste at least one youtube.com link or type search keywords.", "rejected": bad}))
-            if len(good) > 500:
-                return self._send(400, '{"error":"Max 500 links per batch."}')
-            o = body.get("opts", {})
-            opts = {
-                "delay": min(max(int(o.get("delay", 3)), 1), 30),
-                "limit": min(max(int(o.get("limit", 0) or 0), 0), 500) or None,
-                "captions": bool(o.get("captions")),
-                "caption_langs": str(o.get("caption_langs", "en"))[:60],
-                "cookies": bool(o.get("cookies")),
-                "skip_existing": bool(o.get("skip_existing", True)),
-                "comments": bool(o.get("comments")),
-                "max_comments": min(max(int(o.get("max_comments", 200) or 200), 1), 10000),
-                "comment_sort": "new" if o.get("comment_sort") == "new" else "top",
-                "replies": bool(o.get("replies")),
-                "quality": int(o.get("quality", 720)) if int(o.get("quality", 720)) in (360, 480, 720) else 720,
-                "max_minutes": min(max(int(o.get("max_minutes", 0) or 0), 0), 1000),
-            }
-            jid = secrets.token_hex(4)
-            job = {"id": jid, "urls": good, "opts": opts, "status": "queued", "items": [], "done": 0, "failed": 0,
-                   "current": "", "note": "", "cancel": False, "last_error": "", "skip_reason": "",
-                   "limits": limits, "created": time.strftime("%H:%M:%S")}
-            with lock:
-                jobs[jid] = job
-                job_order.append(jid)
-            queue_event.set()
-            return self._send(200, json.dumps({"id": jid, "accepted": len(good), "rejected": bad}))
-
-        if path == "/api/cancel":
-            with lock:
-                j = jobs.get(body.get("id"))
-                if j:
-                    j["cancel"] = True
-            return self._send(200, "{}")
-
-        if path == "/api/open-folder":
-            OUT.mkdir(exist_ok=True)
-            try:
-                if sys.platform == "darwin": subprocess.Popen(["open", str(OUT)])
-                elif sys.platform.startswith("win"): os.startfile(str(OUT))  # noqa
-                else: subprocess.Popen(["xdg-open", str(OUT)])
-            except Exception:
-                pass
-            return self._send(200, "{}")
-        return self._send(404, '{"error":"not found"}')
+def available() -> bool:
+    return yt_dlp is not None
 
 
-def main():
-    OUT.mkdir(exist_ok=True)
-    shutil.rmtree(INCOMING, ignore_errors=True)
+def ensure_worker():
+    global _worker_started
+    with lock:
+        if _worker_started:
+            return
+        _worker_started = True
+    ROOT.mkdir(parents=True, exist_ok=True)
     ensure_csv()
+    _on_start()
     threading.Thread(target=worker_loop, daemon=True).start()
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
-    url = f"http://{HOST}:{PORT}/"
-    print(f"\nYouTube Collector running at {url}")
-    print(f"Saving to: {OUT}")
-    print("JavaScript runtime:", ", ".join(JS_RUNTIMES) or "NONE FOUND", "| ffmpeg:", "yes" if FFMPEG_DIR else "NOT FOUND - most downloads will fail")
-    print(f"Python {py_version()[0]}.{py_version()[1]} | yt-dlp {yt_dlp.version.__version__}")
-    for w in ENV_WARNINGS:
-        print("WARNING:", w)
-    print("Press Ctrl+C in this window to stop.\n")
-    if not os.environ.get("YTC_NO_BROWSER"):
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+
+
+def jobs_view():
+    with lock:
+        out = [{k: v for k, v in jobs[j].items() if k not in HIDDEN_JOB_KEYS} for j in job_order[-20:]]
+    return {"jobs": out, "csv_rows": count_rows(CSV_PATH), "comment_rows": count_rows(COMMENTS_CSV)}
+
+
+def cancel(jid):
+    with lock:
+        j = jobs.get(jid)
+        if j:
+            j["cancel"] = True
+
+
+def csv_bytes() -> bytes:
+    ensure_csv()
+    return CSV_PATH.read_bytes()
+
+
+def comments_bytes() -> bytes:
+    ensure_csv(COMMENTS_CSV, COMMENT_FIELDS)
+    return COMMENTS_CSV.read_bytes()
+
+
+def open_folder():
+    ROOT.mkdir(parents=True, exist_ok=True)
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        print("Stopped.")
+        if sys.platform == "darwin": subprocess.Popen(["open", str(ROOT)])
+        elif sys.platform.startswith("win"): os.startfile(str(ROOT))  # noqa
+        else: subprocess.Popen(["xdg-open", str(ROOT)])
+    except Exception:
+        pass
 
 
-if __name__ == "__main__":
-    main()
+def _queue(job):
+    ensure_worker()
+    with lock:
+        jobs[job["id"]] = job
+        job_order.append(job["id"])
+    queue_event.set()
+
+
+def info():
+    return {"folder": str(ROOT), "yt_dlp": yt_dlp.version.__version__ if yt_dlp else "",
+            "warnings": ENV_WARNINGS, "js": sorted(JS_RUNTIMES), "ffmpeg": bool(FFMPEG_DIR)}
+
+
+def _on_start():
+    shutil.rmtree(INCOMING, ignore_errors=True)   # leftovers from a run that was stopped mid-download
+
+
+def start(body):
+    """(http_status, response) for a request to start collecting."""
+    raw = [u.strip() for u in re.split(r"[\s,]+", str(body.get("urls", ""))) if u.strip()]
+    good, bad = [], []
+    for u in raw:
+        nu = normalize_url(u)
+        (good if nu else bad).append(nu or u)
+    s = body.get("search") or {}
+    q = re.sub(r"\s+", " ", str(s.get("q", ""))).strip()[:200]
+    limits = {}
+    if q:
+        k = min(max(int(s.get("n", 20) or 20), 1), 200)
+        if s.get("by_date"):   # newest first, videos only (a search-results URL with a sort filter)
+            su = "https://www.youtube.com/results?" + urlencode({"search_query": q, "sp": "CAISAhAB"})
+        else:
+            su = f"ytsearch{k}:{q}"
+        good.append(su)
+        limits[su] = k
+    if not good:
+        return 400, {"error": "Paste at least one youtube.com link or type search keywords.", "rejected": bad}
+    if len(good) > 500:
+        return 400, {"error": "Max 500 links per batch."}
+    o = body.get("opts", {})
+    quality = int(o.get("quality", 720) or 720)
+    opts = {
+        "delay": min(max(int(o.get("delay", 3)), 1), 30),
+        "limit": min(max(int(o.get("limit", 0) or 0), 0), 500) or None,
+        "captions": bool(o.get("captions")),
+        "caption_langs": str(o.get("caption_langs", "en"))[:60],
+        "cookies": bool(o.get("cookies")),
+        "skip_existing": bool(o.get("skip_existing", True)),
+        "comments": bool(o.get("comments")),
+        "max_comments": min(max(int(o.get("max_comments", 200) or 200), 1), 10000),
+        "comment_sort": "new" if o.get("comment_sort") == "new" else "top",
+        "replies": bool(o.get("replies")),
+        "quality": quality if quality in (360, 480, 720) else 720,
+        "max_minutes": min(max(int(o.get("max_minutes", 0) or 0), 0), 1000),
+    }
+    jid = secrets.token_hex(4)
+    _queue({"id": jid, "urls": good, "opts": opts, "status": "queued", "items": [], "done": 0, "failed": 0,
+            "current": "", "note": "", "cancel": False, "last_error": "", "skip_reason": "",
+            "limits": limits, "created": time.strftime("%H:%M:%S")})
+    return 200, {"id": jid, "accepted": len(good), "rejected": bad}

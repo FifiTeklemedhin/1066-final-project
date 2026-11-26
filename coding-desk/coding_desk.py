@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
 """
-Coding Desk - watch a video, pause, type a note, and it is coded into a spreadsheet.
-Choose which metadata (creator, dates, engagement...) comes with every note; change it any time.
-Describe each video as a whole with your own "video properties" (uses music? AI? emotional tone?).
-Codes form a tree (Humor > Dark humor), with colors, hotkeys and a type-to-search picker.
-Your work comes out as separate, joinable files: videos.csv (one row per video) and coded_notes.csv (one row per note).
+Coding Desk - collect TikTok and YouTube videos, then watch, pause, type a note, and it is coded into a spreadsheet.
 
-  * Press N (or just start typing) while a video plays: the video pauses and the
-    timestamp is captured automatically.
-  * Add your own coding columns (yes/no, text, number, pick-one) in the Codebook.
-  * Everything autosaves to ./coding_data/ . coding_export.csv is always up to date
-    and opens in Excel / Google Sheets.
+  * Collect tab: paste links (or YouTube search keywords). Videos, details, captions and comments are saved
+    into ./library/tiktok/ and ./library/youtube/ (see collectors/). Needs yt-dlp: coding.command installs it.
+  * Code tab: press N (or just start typing) while a video plays: the video pauses and the timestamp is
+    captured. Codes form a tree (Humor > Dark humor), with colors, hotkeys and a type-to-search picker.
+    Describe each video as a whole with your own "video properties" (uses music? AI? emotional tone?).
+  * Everything autosaves to ./coding_data/ as separate, joinable files: videos.csv (one row per video),
+    coded_notes.csv (one row per note) and codebook.csv.
 
-It reads the videos TikTok Collector saved (downloads/<creator>/<post time>/video.mp4),
-or any folder of videos you point it at in Settings.
+It codes the videos in ./library, or any folder of videos you point it at in Settings.
 
 Safety: runs only on your own computer (127.0.0.1), needs a random per-launch token,
 refuses requests from other websites, and only serves video/caption files from the
-library folder. No internet access is used or needed. Pure Python, nothing to install.
+library folder. Coding needs no internet; only the Collect tab goes online.
 """
 import csv
 import json
@@ -34,6 +31,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+try:                                    # the Collect tab: TikTok and YouTube downloaders (need yt-dlp, see requirements.txt)
+    from collectors import tiktok as _tiktok, youtube as _youtube
+    COLLECTORS = {"tiktok": _tiktok, "youtube": _youtube}
+    COLLECT_ERROR = ""
+except Exception as e:                  # coding still works without them
+    COLLECTORS, COLLECT_ERROR = {}, f"{type(e).__name__}: {e}"
+
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CD_PORT", "8766"))
 ROOT = Path(__file__).resolve().parent
@@ -43,6 +47,8 @@ NOTES_FILE = DATA_DIR / "coded_notes.csv"
 CODEBOOK_FILE = DATA_DIR / "codebook.csv"
 VIDEOS_FILE = DATA_DIR / "videos.csv"
 OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")   # names used by earlier versions
+LIBRARY_DIR = ROOT / "library"   # the Collect tab saves here: library/tiktok/..., library/youtube/...
+PLATFORM_DIRS = ("tiktok", "youtube")
 TOKEN = secrets.token_urlsafe(24)
 VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
 COL_TYPES = ("bool", "text", "number", "choice")
@@ -214,28 +220,46 @@ def save_state():
 
 # ------------------------------------------------------------------ library
 def library_root() -> Path:
+    """Where videos are read from: the built-in library (what the Collect tab saves), unless Settings names another folder."""
     s = (state["settings"].get("library_path") or "").strip()
     if s:
         return Path(s).expanduser()
-    for c in (ROOT / "downloads", ROOT.parent / "downloads", ROOT.parent / "tiktok-collector" / "downloads",
-              ROOT.parent / "youtube-collector" / "downloads"):
-        if c.is_dir():
-            return c
-    return ROOT / "downloads"
+    return LIBRARY_DIR
+
+
+def platform_home(p: Path, root: Path):
+    """The collector folder a video was saved under (library/tiktok or library/youtube), if any: it holds metadata.csv."""
+    try:
+        first = p.relative_to(root).parts[0]
+    except (ValueError, IndexError):
+        return None
+    home = root / first
+    return home if first in PLATFORM_DIRS and home.is_dir() else None
+
+
+def rel_parts(p: Path, root: Path) -> tuple:
+    """The video's path inside its collector folder: (creator, file) for TikTok, (channel, post time, file) for YouTube."""
+    home = platform_home(p, root)
+    return p.relative_to(home or root).parts
 
 
 _meta_cache = {}
 
 
 def _details(p: Path) -> dict:
-    d = p.parent / "details.json"
-    try:
-        key = (str(d), d.stat().st_mtime)
-        if key not in _meta_cache:
-            _meta_cache[key] = json.loads(d.read_text(encoding="utf-8"))
-        return _meta_cache[key]
-    except Exception:
-        return {}
+    """What the platform told the collector about this video: YouTube's details.json, or TikTok's <id>.info.json."""
+    for d in (p.parent / "details.json", p.with_name(p.stem + ".info.json")):
+        try:
+            key = (str(d), d.stat().st_mtime)
+        except OSError:
+            continue
+        try:
+            if key not in _meta_cache:
+                _meta_cache[key] = json.loads(d.read_text(encoding="utf-8"))
+            return _meta_cache[key]
+        except Exception:
+            return {}
+    return {}
 
 
 def detect_platform(info: dict) -> str:
@@ -256,17 +280,17 @@ def local_to_utc(s: str) -> str:
         return s
 
 
-_scrape_cache = {"key": None, "by_folder": {}, "by_id": {}}
+_scrape_cache = {}
 
 
-def scrape_index(root: Path):
-    """When each video was collected, read from the collector's metadata.csv (sits next to the downloads folder)."""
-    path = root.parent / "metadata.csv"
+def scrape_index(path: Path):
+    """When each video was collected, read from a collector's metadata.csv."""
     try:
         key = (str(path), path.stat().st_mtime)
     except OSError:
         return {}, {}
-    if _scrape_cache["key"] != key:
+    cache = _scrape_cache.setdefault(str(path), {"key": None, "by_folder": {}, "by_id": {}})
+    if cache["key"] != key:
         by_folder, by_id = {}, {}
         try:
             with open(path, newline="", encoding="utf-8-sig") as f:
@@ -280,17 +304,18 @@ def scrape_index(root: Path):
                         by_id.setdefault(r["id"], ca)
         except Exception:
             pass
-        _scrape_cache.update(key=key, by_folder=by_folder, by_id=by_id)
-    return _scrape_cache["by_folder"], _scrape_cache["by_id"]
+        cache.update(key=key, by_folder=by_folder, by_id=by_id)
+    return cache["by_folder"], cache["by_id"]
 
 
 def scraped_for(p: Path, root: Path, info: dict) -> str:
     """Date collected: the collector's own stamp if present, else its metadata.csv, else the file's date."""
     if info.get("scraped_at"):
         return str(info["scraped_at"])
-    by_folder, by_id = scrape_index(root)
+    home = platform_home(p, root) or root.parent       # older layout: metadata.csv sat next to a downloads folder
+    by_folder, by_id = scrape_index(home / "metadata.csv")
     try:
-        folder = p.parent.relative_to(root.parent).as_posix()
+        folder = p.parent.relative_to(home).as_posix()
     except ValueError:
         folder = ""
     ca = by_folder.get(folder) or by_id.get(str(info.get("id", "")))
@@ -308,16 +333,17 @@ def scraped_for(p: Path, root: Path, info: dict) -> str:
 
 def meta_for(p: Path, root: Path) -> dict:
     info = _details(p)
-    rel_parts = p.relative_to(root).parts
+    rp = rel_parts(p, root)
+    in_folder = len(rp) >= (2 if platform_home(p, root) else 3)     # the first folder is the creator's
     if detect_platform(info) == "YouTube":       # the handle (without @), like TikTok's, so lists group consistently
         creator = str(info.get("uploader_id") or "").lstrip("@") or info.get("uploader") or ""
     else:
         creator = info.get("uploader") or ""
-    creator = creator or (rel_parts[0] if len(rel_parts) >= 3 else "")
+    creator = creator or (rp[0] if in_folder else "")
     ts = info.get("timestamp")
     posted = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)) if ts else ""
-    if not posted and len(rel_parts) >= 3 and re.match(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", rel_parts[-2]):
-        posted = rel_parts[-2][:10] + " " + rel_parts[-2][11:19].replace("-", ":")
+    if not posted and len(rp) >= 3 and re.match(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", rp[-2]):
+        posted = rp[-2][:10] + " " + rp[-2][11:19].replace("-", ":")
     if str(info.get("extractor_key", "")).lower().startswith("youtube") and info.get("title"):
         desc = info["title"]
     else:
@@ -336,15 +362,15 @@ def full_meta(p: Path, root: Path) -> dict:
     platform = m["platform"]
     desc = str(info.get("description") or "")
     title = str(info.get("title") or desc)
-    rel_parts = p.relative_to(root).parts
+    rp = rel_parts(p, root)
     if platform == "YouTube":
         handle = info.get("uploader_id") or ""
         name = info.get("uploader") or info.get("channel") or ""
     else:
         handle = info.get("uploader") or ""
         name = info.get("channel") or ""
-    if not handle and len(rel_parts) >= 3:
-        handle = rel_parts[0]
+    if not handle and len(rp) >= (2 if platform_home(p, root) else 3):
+        handle = rp[0]
     if handle and not str(handle).startswith("@"):
         handle = "@" + str(handle)
     tags_in_text = re.findall(r"#([^\s#@.,!?;:()\"']+)", title + " " + desc)
@@ -432,6 +458,9 @@ def parse_captions(text: str) -> list:
 
 def captions_for(p: Path) -> list:
     files = sorted(p.parent.glob("*.vtt")) + sorted(p.parent.glob("*.srt"))
+    mine = [f for f in files if f.name.startswith(p.stem + ".") or f.name.startswith("captions")]
+    others = [f for f in p.parent.iterdir() if f.suffix.lower() in VIDEO_EXT and f != p] if not mine else []
+    files = mine if mine or others else files        # a folder of several videos: never show another video's captions
     files.sort(key=lambda f: (not f.name.startswith("captions"), f.name))
     for f in files:
         try:
@@ -891,15 +920,54 @@ INDEX_HTML = r'''<!doctype html>
   .colrow .btns { display:flex; gap:4px; }
   .colrow .btns button { padding:4px 8px; }
   @media (max-width:1100px) { .grid, .grid.nolib { grid-template-columns:1fr; overflow:auto; } .app { height:auto; min-height:100vh; } }
+
+  /* mode switch + Collect view */
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; padding:2px; background:var(--sunk); }
+  .seg button { border:0; background:transparent; padding:5px 14px; border-radius:6px; color:var(--muted); }
+  .seg button.on { background:var(--panel); color:var(--ink); font-weight:650; box-shadow:0 1px 2px rgba(0,0,0,.12); }
+  body.collecting .codeonly { display:none !important; }
+  .collect { overflow:auto; min-height:0; padding:18px 16px 40px; }
+  .collect .wrap { max-width:920px; margin:0 auto; display:grid; gap:14px; }
+  .collect .intro { margin:0; color:var(--muted); max-width:70ch; }
+  .collect .card { padding:0; }
+  .collect .tabs { padding:6px 12px 0; }
+  .collect .body { padding:16px 18px 18px; display:grid; gap:12px; }
+  .collect label.big { font-weight:650; }
+  .collect textarea { min-height:110px; font:13.5px/1.5 var(--mono); }
+  .copts { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:10px 24px; font-size:13.5px; }
+  .copts label { display:flex; gap:8px; align-items:flex-start; }
+  .copts input[type=checkbox] { margin-top:3px; }
+  .copts .num { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .copts .num input, .copts .num select { width:auto; max-width:120px; }
+  .copts input[type=number] { width:80px; }
+  .copts small, .chint { display:block; color:var(--muted); font-size:12.5px; }
+  .csearch { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:13.5px; }
+  .csearch input[type=text] { flex:1; min-width:200px; width:auto; }
+  .csearch input[type=number] { width:76px; }
+  .crow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .cmsg { color:var(--bad); font-size:13.5px; min-height:1.2em; }
+  .banner { border:1px solid var(--bad); color:var(--bad); background:color-mix(in srgb,var(--bad) 8%,transparent); border-radius:9px; padding:10px 14px; font-size:13.5px; display:grid; gap:4px; }
+  .banner.info { border-color:var(--line); color:var(--ink); background:var(--panel); }
+  .job { border-top:1px solid var(--line); padding:12px 0; }
+  .job:first-child { border-top:0; padding-top:0; }
+  .jobhead { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; }
+  .pill { font-size:12px; padding:1px 9px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
+  .pill.running { color:var(--mark); border-color:var(--mark); } .pill.finished { color:var(--ok); border-color:var(--ok); }
+  .jcur { font:12px var(--mono); color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:3px; }
+  .job table td { padding:5px 8px 5px 0; }
+  .job td.st { white-space:nowrap; font-weight:650; width:1%; } .job td.st.ok { color:var(--ok); } .job td.st.fail { color:var(--bad); } .job td.st.skip { color:var(--muted); }
+  .job td.id { font:12px var(--mono); color:var(--muted); white-space:nowrap; width:1%; }
+  .collect details summary { cursor:pointer; color:var(--muted); }
 </style>
 </head>
 <body>
 <div class="app">
   <header>
     <h1>Coding Desk</h1>
-    <button id="btnLib" title="Show or hide the video list">Videos</button>
-    <button id="btnPrev" title="Previous video">&lsaquo;</button>
-    <button id="btnNext" title="Next video">&rsaquo;</button>
+    <div class="seg" role="tablist" aria-label="Mode"><button id="modeCollect" type="button" role="tab">Collect</button><button id="modeCode" type="button" role="tab" class="on">Code</button></div>
+    <button id="btnLib" class="codeonly" title="Show or hide the video list">Videos</button>
+    <button id="btnPrev" class="codeonly" title="Previous video">&lsaquo;</button>
+    <button id="btnNext" class="codeonly" title="Next video">&rsaquo;</button>
     <span class="sp"></span>
     <span class="who">Coding as <strong id="coder"></strong></span>
     <details class="menu" id="dlMenu"><summary>Download</summary><div class="items">
@@ -912,6 +980,75 @@ INDEX_HTML = r'''<!doctype html>
     <button id="btnMeta">Metadata</button>
     <button id="btnSettings">Settings</button>
   </header>
+
+  <div class="collect" id="collect" hidden>
+    <div class="wrap">
+      <p class="intro">Paste links and Coding Desk saves each video with its details, captions and (if you like) comments. New videos show up in the Code tab automatically. Everything stays on this computer.</p>
+      <div class="banner" id="cBanner" hidden role="alert"></div>
+      <div class="banner info" id="cLibNote" hidden></div>
+      <section class="card">
+        <div class="tabs" role="tablist">
+          <button class="tab on" type="button" data-plat="tiktok">TikTok</button>
+          <button class="tab" type="button" data-plat="youtube">YouTube</button>
+        </div>
+        <div class="body" data-form="tiktok">
+          <label class="big" for="ttUrls">TikTok links, one per line</label>
+          <textarea id="ttUrls" placeholder="https://www.tiktok.com/@username/video/1234567890&#10;https://www.tiktok.com/@username&#10;https://www.tiktok.com/tag/midterms2026&#10;https://vm.tiktok.com/AbCdEf/"></textarea>
+          <small class="chint">Works with a video, a profile, a hashtag page, a collection, a sound page, or a vm.tiktok.com short link.</small>
+          <div class="copts">
+            <label><input type="checkbox" id="ttCaptions"><span>Also save captions when TikTok provides them<small>Many videos have none; you'll still get the caption text.</small></span></label>
+            <label><input type="checkbox" id="ttSkip" checked><span>Skip videos I've already collected<small>Safe to re-run the same list.</small></span></label>
+            <label><input type="checkbox" id="ttComments"><span>Also collect comments<small>Opens a separate Chrome window. The first time, log in to TikTok there (use a research account, not your personal one).</small></span></label>
+            <label><input type="checkbox" id="ttCookies"><span>Use my Chrome login to reduce blocking<small>Off by default. Reads cookies from Chrome on this computer only. May ask for your computer password.</small></span></label>
+            <div class="num"><span>Max comments per video</span><input type="number" id="ttMaxc" value="200" min="1" max="5000"></div>
+            <div class="num"><span>Max videos per profile or tag page</span><input type="number" id="ttLimit" value="30" min="1" max="500"></div>
+            <div class="num"><span>Pause between videos (seconds)</span><input type="number" id="ttDelay" value="3" min="1" max="30"></div>
+          </div>
+          <details><summary>If downloads keep failing</summary><p class="chint">TikTok often blocks automated requests and changes its site without notice. Try, in order: (1) tick the Chrome login box; (2) raise the pause to 6&ndash;10 seconds; (3) quit and start Coding Desk again, answering y to update the downloader; (4) collect fewer videos at once. For comments: if the Chrome window shows a puzzle or login prompt, solve it there, then start again; finished videos are skipped.</p></details>
+        </div>
+        <div class="body" data-form="youtube" hidden>
+          <label class="big" for="ytUrls">YouTube links, one per line</label>
+          <textarea id="ytUrls" placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/shorts/...&#10;https://www.youtube.com/@channelname&#10;https://www.youtube.com/playlist?list=...&#10;https://youtu.be/..."></textarea>
+          <div class="csearch">
+            <label for="ytQ" style="font-weight:650">Or search YouTube for</label>
+            <input type="text" id="ytQ" placeholder="e.g. SAVE Act married women">
+            <span>up to</span><input type="number" id="ytN" value="20" min="1" max="200">
+            <label><input type="checkbox" id="ytByDate"> newest first</label>
+          </div>
+          <div class="copts">
+            <label><input type="checkbox" id="ytCaptions" checked><span>Also save captions and a plain-text transcript<small>Uses YouTube's own captions, including auto-generated ones.</small></span></label>
+            <div class="num"><span>Caption languages</span><input type="text" id="ytLangs" value="en" style="width:90px"></div>
+            <label><input type="checkbox" id="ytComments"><span>Also collect comments<small>Saved to comments.csv and to each video's folder. No login needed.</small></span></label>
+            <div class="num"><span>Max comments per video</span><input type="number" id="ytMaxc" value="200" min="1" max="10000"></div>
+            <div class="num"><span>Which comments</span><select id="ytSort"><option value="top">Top (most popular first)</option><option value="new">Newest first</option></select></div>
+            <label><input type="checkbox" id="ytReplies"><span>Include replies<small>Up to 20 per comment. Counts toward the max above.</small></span></label>
+            <div class="num"><span>Video quality</span><select id="ytQuality"><option value="720">Up to 720p</option><option value="480">Up to 480p</option><option value="360">360p (smallest)</option></select></div>
+            <div class="num"><span>Skip videos longer than (minutes, 0 = no limit)</span><input type="number" id="ytMaxMin" value="60" min="0" max="1000"></div>
+            <div class="num"><span>Max videos per channel, playlist or search</span><input type="number" id="ytLimit" value="30" min="1" max="500"></div>
+            <div class="num"><span>Pause between videos (seconds)</span><input type="number" id="ytDelay" value="3" min="1" max="30"></div>
+            <label><input type="checkbox" id="ytSkip" checked><span>Skip videos I've already collected<small>Safe to re-run the same list.</small></span></label>
+            <label><input type="checkbox" id="ytCookies"><span>Use my Chrome login (only if YouTube asks you to sign in)<small>Off by default. Reads cookies from Chrome on this computer only. Use a research account, not your personal one.</small></span></label>
+          </div>
+          <details><summary>If downloads keep failing</summary><p class="chint">YouTube changes often and sometimes asks automated tools to prove they're not a bot. Try, in order: (1) quit and start Coding Desk again, answering y to update the downloader; (2) make sure Node.js is installed (nodejs.org); (3) raise the pause to 6&ndash;10 seconds and collect fewer videos at once; (4) tick the Chrome login box; (5) wait a while, or switch networks. VPNs are blocked far more often than home internet.</p></details>
+        </div>
+        <div class="body" style="padding-top:0">
+          <div class="crow">
+            <button class="primary" id="cGo" type="button">Start collecting</button>
+            <button id="cFolder" type="button">Open folder</button>
+            <button id="cCsv" type="button">Download metadata.csv</button>
+            <button id="cCcsv" type="button">Download comments.csv</button>
+          </div>
+          <div class="cmsg" id="cMsg" role="alert"></div>
+          <small class="chint" id="cWhere"></small>
+        </div>
+      </section>
+      <section class="card">
+        <div class="hd">Progress <span class="sp" style="flex:1"></span><button id="cToCode" type="button" hidden>Code the new videos &rarr;</button></div>
+        <div class="body" id="cJobs"><p class="empty" style="padding:0">Nothing running yet. Paste links above and press Start collecting.</p></div>
+        <div class="body" style="padding-top:0"><small class="chint" id="cCounts"></small></div>
+      </section>
+    </div>
+  </div>
 
   <div class="grid" id="grid">
     <section class="card" id="lib">
@@ -988,7 +1125,7 @@ INDEX_HTML = r'''<!doctype html>
 
   <footer>
     <span id="foot"></span><span class="sp"></span>
-    <span><kbd>N</kbd> new note &middot; <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> seek &middot; <kbd>Alt</kbd>+<kbd>1</kbd>&ndash;<kbd>9</kbd> hotkey codes &middot; <kbd>Alt</kbd>+<kbd>C</kbd> find a code</span>
+    <span class="codeonly"><kbd>N</kbd> new note &middot; <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> seek &middot; <kbd>Alt</kbd>+<kbd>1</kbd>&ndash;<kbd>9</kbd> hotkey codes &middot; <kbd>Alt</kbd>+<kbd>C</kbd> find a code</span>
   </footer>
 </div>
 <div id="toast"></div>
@@ -1001,7 +1138,7 @@ INDEX_HTML = r'''<!doctype html>
       <label class="fld2"><span>Arrow-key jump (seconds)</span><input type="number" id="sSeek" min="0.5" max="60" step="0.5"></label>
     </div>
     <div class="fld2"><span>Metadata</span><small id="sMetaNow"></small><div><button id="sMeta" type="button">Choose metadata...</button></div></div>
-    <label class="fld2"><span>Videos folder</span><input type="text" id="sLib" placeholder="Leave blank to use TikTok Collector's downloads folder"><small id="sLibNow"></small></label>
+    <label class="fld2"><span>Videos folder</span><input type="text" id="sLib" placeholder="Leave blank to use the library the Collect tab saves to"><small id="sLibNow"></small></label>
     <div class="fld2"><span>When a box is left empty, save it as:</span></div>
     <div class="row2">
       <label class="fld2"><span>Yes/no columns</span><select id="sBool"><option value="0">0 (ticked = 1)</option><option value="FALSE">FALSE (ticked = TRUE)</option><option value="no">no (ticked = yes)</option><option value="blank">blank (ticked = 1)</option></select></label>
@@ -1462,7 +1599,7 @@ document.querySelectorAll("#right .tab").forEach(b => b.addEventListener("click"
 
 /* ---------------- keyboard ---------------- */
 document.addEventListener("keydown", e => {
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open]") || document.body.classList.contains("collecting")) return;
   const tag = (e.target.tagName || "").toLowerCase(), typing = tag === "textarea" || (tag === "input" && e.target.type !== "checkbox") || tag === "select";
   if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
     const c = S.columns.find(x => x.type === "bool" && x.hotkey === +e.code.slice(5));
@@ -1509,7 +1646,7 @@ $("sSave").onclick = async () => {
   const r = await api("/api/settings", { coder_name:$("sCoder").value, seek_step:$("sSeek").value, library_path:$("sLib").value,
     empty_bool:$("sBool").value, empty_number:$("sNum").value, empty_text:$("sText").value,
     pause_on_typing:$("sPause").checked, resume_after_save:$("sResume").checked, repeat_video_info:$("sRepeat").checked, rollup_codes:$("sRollup").checked });
-  S.settings = r.settings; S.info.library_path = r.library_path; S.info.library_exists = r.library_exists;
+  S.settings = r.settings; S.info.library_path = r.library_path; S.info.library_exists = r.library_exists; if (r.collect) { S.info.collect = r.collect; renderCollectNotes(); }
   $("dlgSettings").close(); renderFoot(); toast("Settings saved");
   if (r.library_path !== before) { S.cur = null; v.removeAttribute("src"); v.load(); renderNotes(); await refreshLibrary(); }
 };
@@ -1655,6 +1792,113 @@ $("metaCancel").onclick = () => { if (META.first) saveMeta(S.info.presets.recomm
 $("btnMeta").onclick = () => openMetaDialog(false);
 $("sMeta").onclick = () => { $("dlgSettings").close(); openMetaDialog(false); };
 
+
+/* ---------------- Collect: TikTok and YouTube downloads into the library ---------------- */
+const C = { plat:"tiktok", seen:{}, active:{}, newVideos:false };
+const PLAT_NAME = { tiktok:"TikTok", youtube:"YouTube" };
+function setMode(m) {
+  const collecting = m === "collect";
+  document.body.classList.toggle("collecting", collecting);
+  $("collect").hidden = !collecting; $("grid").hidden = collecting;
+  $("modeCollect").classList.toggle("on", collecting); $("modeCode").classList.toggle("on", !collecting);
+  try { localStorage.setItem("cd_mode", m); } catch (e) {}
+  if (collecting) { if (!v.paused) v.pause(); renderCollectNotes(); collectPoll(); }
+  else if (C.newVideos) { C.newVideos = false; $("cToCode").hidden = true; refreshLibrary(); }
+}
+$("modeCollect").onclick = () => setMode("collect");
+$("modeCode").onclick = () => setMode("code");
+$("cToCode").onclick = () => setMode("code");
+function setPlat(p) {
+  C.plat = p;
+  document.querySelectorAll("#collect [data-plat]").forEach(b => b.classList.toggle("on", b.dataset.plat === p));
+  document.querySelectorAll("#collect [data-form]").forEach(f => f.hidden = f.dataset.form !== p);
+  try { localStorage.setItem("cd_plat", p); } catch (e) {}
+  $("cMsg").textContent = ""; renderCollectNotes(); collectPoll();
+}
+document.querySelectorAll("#collect [data-plat]").forEach(b => b.onclick = () => setPlat(b.dataset.plat));
+async function renderCollectNotes() {
+  const c = (S.info && S.info.collect) || { platforms:{} };
+  const ok = c.platforms[C.plat];
+  const warn = [];
+  if (!Object.keys(c.platforms).length) warn.push("The Collect tab couldn't load" + (c.error ? " (" + c.error + ")" : "") + ". Coding still works.");
+  else if (!ok) warn.push("The video downloader isn't installed yet. Quit Coding Desk and start it with coding.command (Mac) or coding.bat (Windows): the first start installs it, which takes about a minute.");
+  else {
+    try { const i = await api("/api/collect/" + C.plat + "/info"); (i.warnings || []).forEach(w => warn.push(w));
+          $("cWhere").innerHTML = `Saving to <code>${esc(i.folder)}</code> &middot; downloader version ${esc(i.yt_dlp)}`; } catch (e) {}
+  }
+  $("cBanner").hidden = !warn.length; $("cBanner").innerHTML = warn.map(w => `<div>${esc(w)}</div>`).join("");
+  $("cGo").disabled = !ok;
+  $("cLibNote").hidden = !!c.reads_library || !Object.keys(c.platforms).length;
+  $("cLibNote").innerHTML = `The Code tab is reading videos from a different folder (<code>${esc(S.info.library_path)}</code>), so videos collected here won't show up there. <button type="button" id="cUseLib">Code the collected videos instead</button>`;
+  const b = $("cUseLib"); if (b) b.onclick = async () => {
+    const r = await api("/api/settings", { library_path:"" });
+    S.settings = r.settings; S.info.library_path = r.library_path; S.info.library_exists = r.library_exists; S.info.collect = r.collect;
+    renderCollectNotes(); refreshLibrary(); toast("The Code tab now shows your collected videos");
+  };
+}
+function collectBody() {
+  const val = id => $(id).value, chk = id => $(id).checked, num = id => +$(id).value;
+  if (C.plat === "tiktok") return { urls:val("ttUrls"), opts:{ captions:chk("ttCaptions"), skip_existing:chk("ttSkip"), cookies:chk("ttCookies"),
+    limit:num("ttLimit"), delay:num("ttDelay"), comments:chk("ttComments"), max_comments:num("ttMaxc") } };
+  return { urls:val("ytUrls"), opts:{ captions:chk("ytCaptions"), caption_langs:val("ytLangs"), skip_existing:chk("ytSkip"), cookies:chk("ytCookies"),
+    limit:num("ytLimit"), delay:num("ytDelay"), comments:chk("ytComments"), max_comments:num("ytMaxc"), comment_sort:val("ytSort"),
+    replies:chk("ytReplies"), quality:num("ytQuality"), max_minutes:num("ytMaxMin") },
+    search:{ q:val("ytQ"), n:num("ytN"), by_date:chk("ytByDate") } };
+}
+$("cGo").onclick = async () => {
+  $("cMsg").textContent = "";
+  try {
+    const res = await api("/api/collect/" + C.plat + "/start", collectBody());
+    if (res.rejected && res.rejected.length) $("cMsg").textContent = res.rejected.length + " link(s) ignored because they aren't " + PLAT_NAME[C.plat] + " links.";
+    if (C.plat === "tiktok") $("ttUrls").value = ""; else { $("ytUrls").value = ""; $("ytQ").value = ""; }
+    C.active[C.plat] = true; collectPoll();
+  } catch (e) { $("cMsg").textContent = e.message; }
+};
+$("cFolder").onclick = () => api("/api/collect/" + C.plat + "/open-folder", {}).catch(e => $("cMsg").textContent = e.message);
+$("cCsv").onclick = () => download("/api/collect/" + C.plat + "/csv", C.plat + "_metadata.csv").catch(e => $("cMsg").textContent = e.message);
+$("cCcsv").onclick = () => download("/api/collect/" + C.plat + "/comments-csv", C.plat + "_comments.csv").catch(e => $("cMsg").textContent = e.message);
+window.cancelJob = (plat, id) => api("/api/collect/" + plat + "/cancel", { id }).then(collectPoll);
+function itemLabel(i) {
+  const failed = i.status.startsWith("failed");
+  const cls = failed ? "fail" : ["ok", "comments-only", "captions-only", "updated"].includes(i.status) ? "ok" : "skip";
+  const label = failed ? "Failed" : i.status === "ok" ? "Saved" : i.status === "comments-only" ? "Comments added" : i.status === "captions-only" ? "Captions added" : i.status === "updated" ? "Updated" : "Skipped";
+  const reason = i.status.startsWith("skipped (") ? i.status.slice(9, -1) : "";
+  const text = failed ? i.status.slice(8) : reason ? reason + (i.desc ? " · " + i.desc : "") : i.desc;
+  return `<tr><td class="st ${cls}">${label}</td><td class="id">${esc(i.id)}</td><td>${esc(text)}</td></tr>`;
+}
+function renderJobs(plat, d) {
+  if (plat !== C.plat) return;
+  $("cCounts").textContent = d.csv_rows + " video row" + (d.csv_rows === 1 ? "" : "s") + " in metadata.csv · " + d.comment_rows + " comment row" + (d.comment_rows === 1 ? "" : "s") + " in comments.csv";
+  if (!d.jobs.length) { $("cJobs").innerHTML = `<p class="empty" style="padding:0">Nothing collected from ${PLAT_NAME[plat]} since Coding Desk started. Paste links above and press Start collecting.</p>`; return; }
+  $("cJobs").innerHTML = d.jobs.slice().reverse().map(j => {
+    const active = j.status === "running" || j.status === "queued";
+    const rows = j.items.slice(-12).reverse().map(itemLabel).join("");
+    return `<div class="job"><div class="jobhead">
+      <span><strong>${esc(j.urls.length)} link${j.urls.length > 1 ? "s" : ""}</strong> started ${esc(j.created)} &middot; ${esc(j.done)} processed, ${esc(j.failed)} failed</span>
+      <span>${active ? `<button onclick="cancelJob('${plat}','${esc(j.id)}')">Stop</button> ` : ""}<span class="pill ${esc(j.status)}">${esc(j.status)}</span></span></div>
+      ${j.current ? `<div class="jcur">${esc(j.current)}</div>` : ""}${j.note ? `<small class="chint">${esc(j.note)}</small>` : ""}
+      ${rows ? `<table>${rows}</table>` : ""}</div>`;
+  }).join("");
+}
+async function collectPoll() {
+  const plats = Object.entries((S.info.collect || {}).platforms || {}).filter(([, ok]) => ok).map(([p]) => p);
+  const collecting = document.body.classList.contains("collecting");
+  for (const p of plats) {
+    if (!collecting && !C.active[p]) continue;              // in the Code tab, only check while something is running
+    try {
+      const d = await api("/api/collect/" + p + "/jobs");
+      const saved = d.jobs.reduce((n, j) => n + j.items.filter(i => i.status === "ok").length, 0);
+      if (saved > (C.seen[p] || 0)) {                        // new videos: refresh the Code tab's list
+        if (C.seen[p] !== undefined) { C.newVideos = true; $("cToCode").hidden = false; if (!collecting) { C.newVideos = false; refreshLibrary(); } }
+        C.seen[p] = saved;
+      } else if (C.seen[p] === undefined) C.seen[p] = saved;
+      C.active[p] = d.jobs.some(j => j.status === "running" || j.status === "queued");
+      renderJobs(p, d);
+    } catch (e) { if (p === C.plat) $("cCounts").textContent = "Lost connection to Coding Desk. Is its terminal window still open?"; }
+  }
+}
+setInterval(collectPoll, 2000);
+
 /* ---------------- start ---------------- */
 (async function boot() {
   const st = await api("/api/state"); S.settings = st.settings; S.columns = st.columns; S.properties = st.properties; S.info = st;
@@ -1663,6 +1907,9 @@ $("sMeta").onclick = () => { $("dlgSettings").close(); openMetaDialog(false); };
   let last = null; try { last = localStorage.getItem("cd_last"); } catch (e) {}
   const pick = S.library.find(x => x.key === last) || S.library[0];
   if (pick) openVideo(pick.key);
+  let mode = null, plat = null; try { mode = localStorage.getItem("cd_mode"); plat = localStorage.getItem("cd_plat"); } catch (e) {}
+  if (plat === "tiktok" || plat === "youtube") setPlat(plat);
+  setMode(mode || (S.library.length ? "code" : "collect"));
   if (!S.settings.setup_done) setTimeout(() => openMetaDialog(true), 300);
   else if (!S.settings.coder_name) setTimeout(() => $("btnSettings").click(), 400);
 })();
@@ -1758,6 +2005,16 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/media":
             p = resolve_video((q.get("v") or [""])[0])
             return self._serve_file(p) if p else self._json({"error": "not found"}, 404)
+        m = re.fullmatch(r"/api/collect/(\w+)/(jobs|info|csv|comments-csv)", u.path)
+        if m:
+            col = COLLECTORS.get(m[1])
+            if not col:
+                return self._json({"error": "collector not available"}, 404)
+            if m[2] == "jobs":
+                return self._json(col.jobs_view())
+            if m[2] == "info":
+                return self._json(col.info())
+            return self._send(200, col.csv_bytes() if m[2] == "csv" else col.comments_bytes(), "text/csv; charset=utf-8")
         with lock:
             if u.path == "/api/state":
                 root = library_root()
@@ -1765,7 +2022,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "library_path": str(root), "library_exists": root.is_dir(),
                                    "data_dir": str(DATA_DIR), "properties": state["properties"],
                                    "catalog": [{"key": k, "label": l, "group": g, "hint": h} for k, l, g, h in META_CATALOG],
-                                   "presets": META_PRESETS})
+                                   "presets": META_PRESETS, "collect": collect_status()})
             if u.path == "/api/library":
                 return self._json({"videos": scan_library()})
             if u.path == "/api/video":
@@ -1796,6 +2053,24 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._json({"error": "bad json"}, 400)
         path = urlparse(self.path).path
+        m = re.fullmatch(r"/api/collect/(\w+)/(start|cancel|open-folder)", path)
+        if m:                                       # outside the coding lock: collecting runs alongside coding
+            col = COLLECTORS.get(m[1])
+            if not col:
+                return self._json({"error": "collector not available"}, 404)
+            if not col.available():
+                return self._json({"error": "The downloader (yt-dlp) isn't installed. Quit and start Coding Desk with coding.command / coding.bat, which installs it."}, 400)
+            if m[2] == "start":
+                try:
+                    code, out = col.start(body)
+                except (TypeError, ValueError):
+                    return self._json({"error": "One of the numbers in the options isn't valid."}, 400)
+                return self._json(out, code)
+            if m[2] == "cancel":
+                col.cancel(str(body.get("id", "")))
+            else:
+                col.open_folder()
+            return self._json({})
         with lock:
             if path == "/api/notes":
                 key, op = str(body.get("v", "")), body.get("op")
@@ -1874,18 +2149,34 @@ class Handler(BaseHTTPRequestHandler):
                         s[k] = str(v).strip()[:300]
                 save_state()
                 root = library_root()
-                return self._json({"settings": s, "library_path": str(root), "library_exists": root.is_dir()})
+                return self._json({"settings": s, "library_path": str(root), "library_exists": root.is_dir(),
+                                   "collect": collect_status()})
         return self._json({"error": "not found"}, 404)
+
+
+def collect_status() -> dict:
+    root = library_root()
+    return {"platforms": {k: c.available() for k, c in COLLECTORS.items()}, "error": COLLECT_ERROR,
+            "library": str(LIBRARY_DIR), "reads_library": root.resolve() == LIBRARY_DIR.resolve()}
 
 
 def main():
     load_state()
+    LIBRARY_DIR.mkdir(exist_ok=True)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     url = f"http://{HOST}:{PORT}/"
     print(f"\nCoding Desk running at {url}")
     print(f"Videos from: {library_root()}")
-    print(f"Your coding is saved in: {DATA_DIR}\nPress Ctrl+C in this window to stop.\n")
+    print(f"Your coding is saved in: {DATA_DIR}")
+    if not COLLECTORS:
+        print("Collect tab unavailable:", COLLECT_ERROR)
+    elif not all(c.available() for c in COLLECTORS.values()):
+        print("Collect tab: the downloader (yt-dlp) isn't installed. Start with coding.command / coding.bat to install it.")
+    else:
+        for w in COLLECTORS["youtube"].ENV_WARNINGS:
+            print("YouTube WARNING:", w)
+    print("Press Ctrl+C in this window to stop.\n")
     if not os.environ.get("CD_NO_BROWSER"):
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
