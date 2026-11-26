@@ -17,6 +17,7 @@ refuses requests from other websites, and only serves video/caption files from t
 library folder. Coding needs no internet; only the Collect tab goes online.
 """
 import csv
+import html
 import json
 import mimetypes
 import os
@@ -443,7 +444,7 @@ def parse_captions(text: str) -> list:
             g = m.groups()
             a = int(g[0] or 0) * 3600 + int(g[1]) * 60 + int(g[2]) + int(g[3]) / 1000
             b = int(g[4] or 0) * 3600 + int(g[5]) * 60 + int(g[6]) + int(g[7]) / 1000
-            texts = [re.sub(r"<[^>]+>", "", x).strip() for x in lines[i + 1:]]
+            texts = [re.sub(r"\s*>>\s*", " ", html.unescape(re.sub(r"<[^>]+>", "", x))).strip() for x in lines[i + 1:]]   # >> marks a new speaker
             texts = [t for t in texts if t]
             fresh = [t for t in texts if t not in recent]       # rolling captions repeat the previous line
             recent = (recent + texts)[-3:]
@@ -2131,6 +2132,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"videos": scan_library()})
             if u.path == "/api/analysis":
                 return self._json(analysis_data())
+            if u.path == "/api/text":
+                return self._json(text_data())
             if u.path == "/api/video":
                 key = (q.get("v") or [""])[0]
                 p = resolve_video(key)
@@ -2294,6 +2297,31 @@ def analysis_data() -> dict:
                           "fields": {k: val for k, val in vals.items() if k not in by_id}})
     return {"codes": codes, "fields": fields, "properties": props, "videos": videos, "notes": notes,
             "rollup": bool(state["settings"].get("rollup_codes", True))}
+
+
+def text_data() -> dict:
+    """The Analyze tab's text views: each video's timed transcript, and its collected comments (text and likes only;
+    commenters' names and handles are left out, since text analysis doesn't need them)."""
+    root = library_root()
+    comments = {}
+    for f in [root / d / "comments.csv" for d in PLATFORM_DIRS] + [root.parent / "comments.csv"]:
+        try:
+            with open(f, newline="", encoding="utf-8-sig") as fh:
+                for r in csv.DictReader(fh):
+                    if r.get("text"):
+                        likes = r.get("likes") or ""
+                        comments.setdefault(r.get("video_id", ""), []).append([r["text"][:3000], int(likes) if str(likes).isdigit() else None])
+        except OSError:
+            pass
+    out = {}
+    for item in scan_library():
+        p = resolve_video(item["key"])
+        if not p:
+            continue
+        info = _details(p)
+        vid = str(info.get("id", ""))
+        out[item["key"]] = {"cues": [[c["start"], c["text"]] for c in captions_for(p)], "comments": comments.get(vid, [])}
+    return {"videos": out}
 
 
 WEB_DIR = ROOT / "web"

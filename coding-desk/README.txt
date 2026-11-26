@@ -51,6 +51,10 @@ Analyze tab
   Code network             the same links drawn as a network; clusters suggest themes
   Codeline                 where codes fall within videos, or every moment in one video by coder
   Intercoder reliability   percent agreement and Cohen's kappa per code between two coders
+  Distinctive words        words and phrases that set one group's transcripts, comments or notes apart
+                           (weighted log-odds or TF-IDF), e.g. left- vs right-leaning videos
+  Keyword in context       every use of a word or phrase (vot* for word endings) with the words around it
+  Words by code            the transcript vocabulary around the moments coded with a code
   Click any bar, cell, dot or link to read the coded segments behind it and jump to that moment.
   Every view downloads its table as CSV. A parent code always counts its sub-codes.
 

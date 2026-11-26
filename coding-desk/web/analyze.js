@@ -14,12 +14,18 @@
     ["network", "Code network", "Codes linked by co-occurrence"],
     ["codeline", "Codeline", "Where codes fall within videos"],
     ["irr", "Intercoder reliability", "Agreement between two coders"],
+    ["-", "Text"],
+    ["words", "Distinctive words", "Words that set one group apart"],
+    ["kwic", "Keyword in context", "Every use of a word, in its sentence"],
+    ["codewords", "Words by code", "Vocabulary around coded moments"],
   ];
   const A = {
     data: null, view: "freq", built: false,
     f: { coder: "", platform: "", status: "", depth: 2 },
     o: { freqSort: "tree", group: "platform", measure: "videos", unit: "note", norm: "count", minEdge: 2,
-         lineMode: "all", lineVideo: "", irrA: "", irrB: "", netParents: "hide" },
+         lineMode: "all", lineVideo: "", irrA: "", irrB: "", netParents: "hide",
+         src: "transcripts", wGroup: "p:p_lean", wA: "", wB: "*", wMethod: "logodds", phrases: "on", pron: "drop",
+         kwic: "", kwicSrc: "transcripts", kwicWin: 8, cwCode: "", cwWin: 10 },
   };
   try { Object.assign(A.o, JSON.parse(localStorage.getItem("cd_an_o") || "{}")); Object.assign(A.f, JSON.parse(localStorage.getItem("cd_an_f") || "{}")); A.view = localStorage.getItem("cd_an_view") || A.view; } catch (e) {}
   const persist = () => { try { localStorage.setItem("cd_an_o", JSON.stringify(A.o)); localStorage.setItem("cd_an_f", JSON.stringify(A.f)); localStorage.setItem("cd_an_view", A.view); } catch (e) {} };
@@ -90,7 +96,7 @@
   function build() {
     const root = document.getElementById("analyze");
     root.innerHTML = `<div class="an">
-      <nav class="an-nav" aria-label="Analyses">${VIEWS.map(([k, t, s]) => `<button type="button" data-view="${k}"><b>${t}</b><small>${s}</small></button>`).join("")}</nav>
+      <nav class="an-nav" aria-label="Analyses">${VIEWS.map(([k, t, s]) => k === "-" ? `<div class="an-navh">${t}</div>` : `<button type="button" data-view="${k}"><b>${t}</b><small>${s}</small></button>`).join("")}</nav>
       <section class="an-main">
         <div class="an-filters">
           <label>Coder<select id="anCoder"></select></label>
@@ -121,6 +127,7 @@
   async function open() {
     if (!A.built) build();
     $a("#anChart").innerHTML = `<p class="an-empty">Loading your coding...</p>`;
+    A.text = null;                                   // transcripts reload lazily (new videos may have been collected)
     try { A.data = await api("/api/analysis"); } catch (e) { $a("#anChart").innerHTML = `<p class="an-empty">Couldn't load the data: ${esc(e.message)}</p>`; return; }
     render();
   }
@@ -136,7 +143,10 @@
     ["#anCoder"].forEach(s => { $a(s).disabled = irr; $a(s).title = irr ? "Reliability always compares two coders (choose them below)" : ""; });
     $a("#anSum").innerHTML = irr ? "" : `<b>${M.coded.length}</b> coded videos &middot; <b>${M.notes.length}</b> notes &middot; ${esc(coderLabel(M.coder))}`;
     $a("#anCtrl").innerHTML = ""; $a("#anFoot").innerHTML = "";
-    const V = { freq: viewFreq, compare: viewCompare, cooc: viewCooc, network: viewNetwork, codeline: viewCodeline, irr: viewIrr }[A.view] || viewFreq;
+    const V = { freq: viewFreq, compare: viewCompare, cooc: viewCooc, network: viewNetwork, codeline: viewCodeline, irr: viewIrr,
+                words: viewWords, kwic: viewKwic, codewords: viewCodeWords }[A.view] || viewFreq;
+    if (["words", "kwic", "codewords"].includes(A.view) && !A.text) { $a("#anChart").innerHTML = `<p class="an-empty">Loading transcripts and comments...</p>`;
+      api("/api/text").then(t => { A.text = t.videos; render(); }).catch(e => { $a("#anChart").innerHTML = `<p class="an-empty">Couldn't load transcripts: ${esc(e.message)}</p>`; }); setHead(VIEWS.find(x => x[0] === A.view)[1], ""); return; }
     if (!A.data.notes.length) { setHead("Nothing to analyze yet", "Code a few videos in the Code tab, then come back."); $a("#anChart").innerHTML = ""; return; }
     V();
   }
@@ -464,6 +474,181 @@
     foot(`Agreement is judged per video (did each coder use the code anywhere in it?), because coders mark different moments; moment-level agreement would need matching time windows.`,
       { name: `reliability_${cA}_vs_${cB}.csv`.replace(/\s+/g, "_"), head: ["code", "both", "only_" + cA, "only_" + cB, "neither", "percent_agreement", "cohens_kappa", "interpretation"],
         rows: rows.map(r => [r.c.path, r.a, r.b, r.cc, r.dd, r.po.toFixed(3), r.k == null ? "" : r.k.toFixed(3), kappaLabel(r.k)]) });
+  }
+
+
+  /* ================= text analysis ================= */
+  const STOP = new Set(("a about above after again against all almost also am an and any are aren't as at be because been before being below between both but by can can't cannot could couldn't did didn't do does doesn't doing don't down during each either else even ever every few for from further get gets getting go goes going gonna got gotta had hadn't has hasn't have haven't having he he'd he'll he's her here here's hers herself him himself his how how's i i'd i'll i'm i've if in into is isn't it it'd it'll it's its itself just know let let's like lot many may me might more most much must mustn't my myself need no nor not now of off oh ok okay on once one only or other ought our ours ourselves out over own really right said same say says see shan't she she'd she'll she's should shouldn't so some something still such sure than that that's the their theirs then there there's these thing things think this those though through to too uh um under until up upon use very wanna want was wasn't way well went were weren't what what's when when's where where's whether which while who who's whom whose why why's will with won't would wouldn't yeah yes yet you you'd you'll you're you've your yours yourself yourselves don didn doesn isn wasn aren weren couldn wouldn shouldn ve ll re im dont thats youre theyre").split(" "));
+  const PRON = new Set("we they us them our their ours theirs ourselves themselves we're they're we've they've we'll they'll".split(" "));
+  const SRC = [["transcripts", "Transcripts"], ["comments", "Comments"], ["notes", "Your notes"]];
+  const tokenize = t => (String(t).toLowerCase().replace(/[‘’]/g, "'").match(/[a-z0-9][a-z0-9']*/g) || []).map(w => w.replace(/'s$/, "").replace(/^'+|'+$/g, ""));
+  const isStop = w => (STOP.has(w) || (A.o.pron === "drop" && PRON.has(w)) || w.length < 2 || /^\d+$/.test(w));
+  function termsOf(text) {
+    const t = tokenize(text), out = [];
+    for (let i = 0; i < t.length; i++) {
+      if (!isStop(t[i]) && t[i].length > 2) out.push(t[i]);
+      if (A.o.phrases === "on" && i + 1 < t.length && !isStop(t[i]) && !isStop(t[i + 1])) out.push(t[i] + " " + t[i + 1]);
+    }
+    return out;
+  }
+  const noteText = n => [n.text, ...A.data.fields.filter(f => f.type === "text").map(f => n.fields[f.id])].filter(Boolean).join(" ");
+  function docOf(key, src) {                // all text of one video in a source
+    const tv = A.text[key] || { cues: [], comments: [] };
+    if (src === "transcripts") return tv.cues.map(c => c[1]).join(" ");
+    if (src === "comments") return tv.comments.map(c => c[0]).join(" ");
+    return M.notes.filter(n => n.video === key).map(noteText).join(" ");
+  }
+  function countTerms(keys, src) { const c = new Map(); let n = 0; keys.forEach(k => termsOf(docOf(k, src)).forEach(w => { c.set(w, (c.get(w) || 0) + 1); n++; })); return { c, n }; }
+  // Weighted log-odds with an informative Dirichlet prior (Monroe, Colaresi & Quinn 2008): z > 1.96 is roughly p < .05
+  function logOdds(A1, B1) {
+    const prior = new Map(); A1.c.forEach((v, w) => prior.set(w, v)); B1.c.forEach((v, w) => prior.set(w, (prior.get(w) || 0) + v));
+    const a0 = A1.n + B1.n, out = [];
+    prior.forEach((a, w) => { if (a < 3) return; const ya = A1.c.get(w) || 0, yb = B1.c.get(w) || 0;
+      const d = Math.log((ya + a) / (A1.n + a0 - ya - a)) - Math.log((yb + a) / (B1.n + a0 - yb - a));
+      out.push({ w, ya, yb, z: d / Math.sqrt(1 / (ya + a) + 1 / (yb + a)) }); });
+    return out;
+  }
+  function tfidf(keysA, keysB, src) {       // each video is a document; a group's score = mean tf-idf over its videos
+    const all = [...keysA, ...keysB], docs = new Map(), df = new Map();
+    all.forEach(k => { const t = termsOf(docOf(k, src)), c = new Map(); t.forEach(w => c.set(w, (c.get(w) || 0) + 1)); docs.set(k, { c, n: t.length }); c.forEach((_, w) => df.set(w, (df.get(w) || 0) + 1)); });
+    const N = all.length, score = keys => { const s = new Map(); keys.forEach(k => { const d = docs.get(k); if (!d.n) return; d.c.forEach((v, w) => s.set(w, (s.get(w) || 0) + v / d.n * Math.log(N / df.get(w)))); }); s.forEach((v, w) => s.set(w, v / Math.max(1, keys.length))); return s; };
+    const sa = score(keysA), sb = score(keysB), cnt = keys => { const c = new Map(); keys.forEach(k => docs.get(k).c.forEach((v, w) => c.set(w, (c.get(w) || 0) + v))); return c; };
+    const ca = cnt(keysA), cb = cnt(keysB);
+    return { a: [...sa].filter(([w]) => (ca.get(w) || 0) >= 2).map(([w, v]) => ({ w, s: v, ya: ca.get(w) || 0, yb: cb.get(w) || 0 })),
+             b: [...sb].filter(([w]) => (cb.get(w) || 0) >= 2).map(([w, v]) => ({ w, s: v, ya: ca.get(w) || 0, yb: cb.get(w) || 0 })) };
+  }
+  const hasText = (k, src) => src === "notes" ? M.notes.some(n => n.video === k) : src === "transcripts" ? (A.text[k] || {}).cues && A.text[k].cues.length > 0 : (A.text[k] || {}).comments && A.text[k].comments.length > 0;
+  function textOpts() {
+    return seg2("phrases", [["on", "Words + 2-word phrases"], ["off", "Single words"]], "Terms") +
+      seg2("pron", [["drop", "Ignore"], ["keep", "Keep"]], "We / they / us / them");
+  }
+  function wordList(title, rows, val, maxV, color, sigLine) {   // a ranked list of clickable terms with bars
+    return `<div class="an-wcol"><h3>${title}</h3>${rows.length ? rows.map((r, i) => `<button type="button" class="an-wrow" data-w="${esc(r.w)}" data-tip="${esc(r.w)}">
+      <span class="w">${esc(r.w)}</span><span class="track"><span class="bar" style="width:${Math.max(2, val(r) / maxV * 100)}%;background:${color}"></span>${sigLine ? `<span class="sig" style="left:${1.96 / maxV * 100}%"></span>` : ""}</span>
+      <span class="n">${r.ya} &middot; ${r.yb}</span></button>`).join("") : `<p class="an-empty" style="padding:10px 0">Nothing distinctive.</p>`}</div>`;
+  }
+  function toKwic(term, scope) { A.o.kwic = term; A.o.kwicSrc = A.o.src === "notes" ? "notes" : A.o.src; A.kwicScope = scope || null; A.view = "kwic"; persist(); render(); }
+
+  /* ---------------- 7. distinctive words ---------------- */
+  function viewWords() {
+    const gs = groupings().filter(g => g[0] !== "coder" || A.o.src === "notes");
+    if (!gs.some(g => g[0] === A.o.wGroup)) A.o.wGroup = "platform";
+    const [gkey, gname, gfn] = gs.find(g => g[0] === A.o.wGroup);
+    const keys = M.coded.map(v => v.key).filter(k => hasText(k, A.o.src));
+    const groupOf = k => gkey === "coder" ? null : gfn(M.vByKey[k]);
+    const counts = {}; keys.forEach(k => { const g = groupOf(k); counts[g] = (counts[g] || 0) + 1; });
+    const names = Object.keys(counts).filter(x => x !== "null").sort((a, b) => counts[b] - counts[a]);
+    if (!names.includes(A.o.wA)) A.o.wA = names[0] || "";
+    if (A.o.wB !== "*" && (!names.includes(A.o.wB) || A.o.wB === A.o.wA)) A.o.wB = "*";
+    setHead("Distinctive words", `Which words and phrases set one group's ${A.o.src === "transcripts" ? "transcripts" : A.o.src === "comments" ? "comments" : "notes"} apart from another's? <b>Log-odds</b> (weighted, with an informative prior; Monroe, Colaresi &amp; Quinn 2008) is the standard for comparing two groups and doesn't over-reward rare words; bars past the dashed line (z &gt; 1.96) are unlikely to be chance. <b>TF-IDF</b> ranks words that are common in a group's videos but rare across the rest. Click a word to see it in context.`);
+    $a("#anCtrl").innerHTML = seg2("src", SRC, "Text") +
+      `<label>Compare by<select data-o="wGroup">${gs.map(g => `<option value="${g[0]}" ${g[0] === A.o.wGroup ? "selected" : ""}>${esc(g[1])}</option>`).join("")}</select></label>
+       <label>Group<select data-o="wA">${names.map(x => `<option ${x === A.o.wA ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+       <label>versus<select data-o="wB"><option value="*">Everything else</option>${names.filter(x => x !== A.o.wA).map(x => `<option ${x === A.o.wB ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>` +
+      seg2("wMethod", [["logodds", "Log-odds"], ["tfidf", "TF-IDF"]], "Method") + textOpts();
+    bindCtrl();
+    if (!keys.length) { $a("#anChart").innerHTML = `<p class="an-empty">No ${A.o.src} for the coded videos under these filters.</p>`; return; }
+    const kA = keys.filter(k => groupOf(k) === A.o.wA), kB = keys.filter(k => A.o.wB === "*" ? groupOf(k) !== A.o.wA : groupOf(k) === A.o.wB);
+    const labA = A.o.wA, labB = A.o.wB === "*" ? "everything else" : A.o.wB;
+    if (!kA.length || !kB.length) { $a("#anChart").innerHTML = `<p class="an-empty">Both sides need at least one video with ${A.o.src}.</p>`; return; }
+    let left, right, val, maxV, sig = false, csvRows;
+    if (A.o.wMethod === "logodds") {
+      const lo = logOdds(countTerms(kA, A.o.src), countTerms(kB, A.o.src));
+      left = lo.filter(r => r.z > 0).sort((a, b) => b.z - a.z).slice(0, 20); right = lo.filter(r => r.z < 0).sort((a, b) => a.z - b.z).slice(0, 20).map(r => ({ ...r, z: -r.z }));
+      val = r => r.z; maxV = Math.max(2.5, ...left.map(val), ...right.map(val)); sig = true;
+      csvRows = lo.sort((a, b) => b.z - a.z).map(r => [r.w, r.ya, r.yb, r.z.toFixed(3)]);
+    } else {
+      const t = tfidf(kA, kB, A.o.src);
+      left = t.a.sort((a, b) => b.s - a.s).slice(0, 20); right = t.b.sort((a, b) => b.s - a.s).slice(0, 20).map(r => ({ ...r }));
+      val = r => r.s; maxV = Math.max(1e-9, ...left.map(val), ...right.map(val));
+      csvRows = [...left.map(r => [r.w, r.ya, r.yb, r.s.toFixed(5), labA]), ...right.map(r => [r.w, r.ya, r.yb, r.s.toFixed(5), labB])];
+    }
+    const nA = kA.length, nB = kB.length;
+    $a("#anChart").innerHTML = `<div class="an-words">${wordList(`More in <b>${esc(labA)}</b> <small>${nA} video${nA === 1 ? "" : "s"}</small>`, left, val, maxV, "var(--s1)", sig)}
+      ${wordList(`More in <b>${esc(labB)}</b> <small>${nB} video${nB === 1 ? "" : "s"}</small>`, right, val, maxV, "var(--s2)", sig)}</div>`;
+    const box = $a(".an-words"), all = [...left, ...right];
+    box.onclick = e => { const b = e.target.closest("[data-w]"); if (!b) return; const inA = left.some(r => r.w === b.dataset.w);
+      toKwic(b.dataset.w, { label: `${gname}: ${inA ? labA : labB}`, keys: new Set(inA ? kA : kB) }); };
+    bindTips(box, el => { const r = all.find(x => x.w === el.dataset.tip); return `<b>${esc(r.w)}</b><br>${r.ya} times in ${esc(labA)} &middot; ${r.yb} in ${esc(labB)}<br><span class="m">${A.o.wMethod === "logodds" ? `log-odds z = ${num(r.z, 2)}` : `tf-idf ${r.s.toExponential(2)}`} &middot; click to read it in context</span>`; });
+    foot(`Numbers are how often each term appears in ${esc(labA)} &middot; ${esc(labB)}. ${A.o.src === "transcripts" ? "Auto-captions are noisy; " : ""}Common words (the, and, gonna...) are ignored${A.o.pron === "drop" ? ", and so are we/they/us/them" : ""}. Only coded videos are included, so group properties are known. Terms seen only a few times are leads to read, not findings.`,
+      { name: `distinctive_${A.o.src}_${A.o.wMethod}.csv`, head: A.o.wMethod === "logodds" ? ["term", "count_" + labA, "count_" + labB, "log_odds_z (positive = more in " + labA + ")"] : ["term", "count_" + labA, "count_" + labB, "tfidf", "group"], rows: csvRows });
+  }
+
+  /* ---------------- 8. keyword in context ---------------- */
+  function kwicMatcher(q) {                 // words, a phrase, or a prefix with * (vot* matches vote, voters, voting)
+    const parts = tokenize(q.replace(/\*/g, "STARMARK")).map(w => w.replace(/starmark/g, "*"));
+    if (!parts.length) return null;
+    const res = parts.map(p => p.endsWith("*") ? (w => w.startsWith(p.slice(0, -1))) : (w => w === p));
+    return words => { const hits = []; for (let i = 0; i + res.length <= words.length; i++) if (res.every((f, j) => f(words[i + j].n))) hits.push(i); return { hits, len: res.length }; };
+  }
+  const wordsOf = text => (String(text).match(/\S+/g) || []).map(raw => ({ raw, n: tokenize(raw)[0] || "" }));
+  function viewKwic() {
+    setHead("Keyword in context", `Every use of a word or phrase, with the words around it: the classic way to see how a term is actually used before coding it. Use * for word endings (<code>vot*</code> finds vote, voters, voting) and type a phrase for exact wording. Click a transcript or note hit to jump to that moment.`);
+    $a("#anCtrl").innerHTML = `<label>Search for<span style="display:flex;gap:6px"><input type="text" id="anQ" value="${esc(A.o.kwic)}" placeholder="e.g. rigged, vot*, voter id" style="width:220px"><button type="button" id="anGo">Search</button></span></label>` +
+      seg2("kwicSrc", SRC, "In") + seg2("kwicWin", [[5, "5 words"], [8, "8"], [14, "14"]], "Context") +
+      (A.kwicScope ? `<label>Only<span class="seg2"><button type="button" class="on" id="anScope" title="Clear">${esc(A.kwicScope.label)} &times;</button></span></label>` : "");
+    bindCtrl();
+    const go = () => { A.o.kwic = $a("#anQ").value.trim(); persist(); render(); };
+    $a("#anGo").onclick = go; $a("#anQ").onkeydown = e => { if (e.key === "Enter") go(); };
+    if (A.kwicScope) $a("#anScope").onclick = () => { A.kwicScope = null; render(); };
+    setTimeout(() => { const q = $a("#anQ"); if (q && !A.o.kwic) q.focus(); }, 0);
+    const match = kwicMatcher(A.o.kwic);
+    if (!match) { $a("#anChart").innerHTML = `<p class="an-empty">Type a word or phrase to search ${A.o.kwicSrc === "notes" ? "your notes" : "the " + A.o.kwicSrc}.</p>`; return; }
+    const src = A.o.kwicSrc, W = +A.o.kwicWin, hits = [];
+    const keys = M.vids.map(v => v.key).filter(k => !A.kwicScope || A.kwicScope.keys.has(k));
+    keys.forEach(k => {
+      const v = M.vByKey[k], tv = A.text[k] || { cues: [], comments: [] };
+      const add = (words, i, len, extra) => hits.push({ v, left: words.slice(Math.max(0, i - W), i).map(x => x.raw).join(" "), kw: words.slice(i, i + len).map(x => x.raw).join(" "),
+        right: words.slice(i + len, i + len + W).map(x => x.raw).join(" "), ...extra });
+      if (src === "transcripts") {
+        const words = []; tv.cues.forEach(c => wordsOf(c[1]).forEach(w => words.push({ ...w, t: c[0] })));
+        const m = match(words); m.hits.forEach(i => add(words, i, m.len, { t: words[i].t }));
+      } else if (src === "comments") {
+        tv.comments.forEach(c => { const words = wordsOf(c[0]), m = match(words); m.hits.forEach(i => add(words, i, m.len, { likes: c[1] })); });
+      } else {
+        M.notes.filter(n => n.video === k).forEach(n => { const words = wordsOf(noteText(n)), m = match(words); m.hits.forEach(i => add(words, i, m.len, { t: n.t, note: n })); });
+      }
+    });
+    const vids = new Set(hits.map(h => h.v.key)), byPlat = {};
+    hits.forEach(h => { byPlat[h.v.platform || "?"] = (byPlat[h.v.platform || "?"] || 0) + 1; });
+    const shown = hits.slice(0, 500);
+    $a("#anChart").innerHTML = `<p style="margin:0 0 8px;font-size:13px"><b>${hits.length}</b> hit${hits.length === 1 ? "" : "s"} in <b>${vids.size}</b> video${vids.size === 1 ? "" : "s"}${Object.keys(byPlat).length ? " &middot; " + Object.entries(byPlat).map(([p, n]) => `${esc(p)} ${n}`).join(" &middot; ") : ""}${A.kwicScope ? ` &middot; only ${esc(A.kwicScope.label)}` : ""} <span style="color:var(--muted)">(${src === "notes" ? "notes by " + esc(coderLabel(M.coder)) : "all " + M.vids.length + " videos under the filters, coded or not"})</span></p>` +
+      (hits.length ? `<table class="an-kwic"><tbody>${shown.map((h, i) => `<tr data-i="${i}" class="${h.t != null ? "go" : ""}"><td class="l">${esc(h.left)}</td><td class="k">${esc(h.kw)}</td><td class="r">${esc(h.right)}</td>
+        <td class="src"><b>${esc((h.v.title || h.v.key).slice(0, 48))}</b><br>@${esc(h.v.creator)} &middot; ${esc(h.v.platform)}${h.t != null ? " &middot; " + fmtT(h.t) : ""}${h.likes != null ? " &middot; " + h.likes + " likes" : ""}${h.note ? " &middot; " + esc(h.note.coder) : ""}</td></tr>`).join("")}</tbody></table>` +
+        (hits.length > 500 ? `<p class="an-empty">Showing the first 500.</p>` : "") : `<p class="an-empty">No matches.</p>`);
+    const tb = $a(".an-kwic");
+    if (tb) tb.onclick = e => { const tr = e.target.closest("tr.go"); if (tr) { const h = shown[+tr.dataset.i]; openVideoAt(h.v.key, h.t); } };
+    foot(`Matching ignores capitals and punctuation.${src === "comments" ? " Comments have no timestamps, so they can't jump to a moment." : ""}`,
+      { name: `kwic_${A.o.kwic.replace(/\W+/g, "_")}_${src}.csv`, head: ["video", "creator", "platform", "time_sec", "left", "keyword", "right", "likes"], rows: hits.map(h => [h.v.key, h.v.creator, h.v.platform, h.t ?? "", h.left, h.kw, h.right, h.likes ?? ""]) });
+  }
+
+  /* ---------------- 9. words by code ---------------- */
+  function viewCodeWords() {
+    const all = M.tree;
+    if (!all.some(c => c.id === A.o.cwCode)) A.o.cwCode = (all.find(c => c.depth > 0) || all[0] || {}).id || "";
+    const code = M.byId[A.o.cwCode];
+    setHead("Words by code", `Which words are spoken around the moments coded with a code, compared with the rest of the transcripts? It shows the vocabulary a code tends to capture: useful for sharpening its definition, finding uncoded moments that sound similar (click a word), and checking that a code isn't too vague (no distinctive words). Uses ${esc(coderLabel(M.coder))}'s coding.`);
+    $a("#anCtrl").innerHTML = `<label>Code<select data-o="cwCode">${all.map(c => `<option value="${c.id}" ${c.id === A.o.cwCode ? "selected" : ""}>${" ".repeat(c.depth)}${esc(c.name)}</option>`).join("")}</select></label>` +
+      seg2("cwWin", [[5, "5 s"], [10, "10 s"], [20, "20 s"]], "Transcript after each moment") + textOpts();
+    bindCtrl();
+    if (!code || !M.coded.length) return noCoded();
+    const W = +A.o.cwWin, inside = [], outside = [], moments = notesWith(code.id);
+    const winByVideo = {}; moments.forEach(n => (winByVideo[n.video] = winByVideo[n.video] || []).push([n.t - 1, n.t + W]));
+    let covered = 0;
+    M.coded.forEach(v => { const cues = (A.text[v.key] || {}).cues || [], wins = winByVideo[v.key] || [];
+      cues.forEach(c => (wins.some(([a, b]) => c[0] >= a && c[0] <= b) ? inside : outside).push(c[1])); });
+    moments.forEach(n => { const cues = (A.text[n.video] || {}).cues || []; if (cues.some(c => c[0] >= n.t - 1 && c[0] <= n.t + W)) covered++; });
+    if (!inside.length) { $a("#anChart").innerHTML = `<p class="an-empty">None of the ${moments.length} moments coded "${esc(code.name)}" have transcript text nearby (their videos may have no captions).</p>`; return; }
+    const cnt = texts => { const c = new Map(); let n = 0; texts.forEach(t => termsOf(t).forEach(w => { c.set(w, (c.get(w) || 0) + 1); n++; })); return { c, n }; };
+    const lo = logOdds(cnt(inside), cnt(outside)), top = lo.filter(r => r.z > 0).sort((a, b) => b.z - a.z).slice(0, 25);
+    const maxV = Math.max(2.5, ...top.map(r => r.z));
+    $a("#anChart").innerHTML = `<p style="margin:0 0 8px;font-size:13px">${codeLabel({ ...code, depth: 0 })}<span style="color:var(--muted)">${moments.length} coded moments, ${covered} with transcript text within ${W} s &middot; compared with the rest of the transcripts of the ${M.coded.length} coded videos</span></p>
+      <div class="an-words one">${wordList(`Words around "${esc(code.name)}" moments`, top, r => r.z, maxV, colorOf(code), true)}</div>`;
+    const box = $a(".an-words");
+    box.onclick = e => { const b = e.target.closest("[data-w]"); if (b) { A.o.src = "transcripts"; toKwic(b.dataset.w, null); } };
+    bindTips(box, el => { const r = top.find(x => x.w === el.dataset.tip); return `<b>${esc(r.w)}</b><br>${r.ya} times near "${esc(code.name)}" moments &middot; ${r.yb} elsewhere<br><span class="m">log-odds z = ${num(r.z, 2)} &middot; click to find every use</span>`; });
+    foot(`Numbers: times near coded moments &middot; elsewhere. A moment's text is the transcript from 1 s before the note to ${W} s after. Counts include sub-codes. With few moments, treat these words as leads to read, not findings.`,
+      { name: `words_by_code_${code.name.replace(/\W+/g, "_")}.csv`, head: ["term", "near_code", "elsewhere", "log_odds_z"], rows: lo.sort((a, b) => b.z - a.z).map(r => [r.w, r.ya, r.yb, r.z.toFixed(3)]) });
   }
 
   window.Analyze = { open, render };
