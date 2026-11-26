@@ -1,0 +1,25 @@
+# OS / editor
+.DS_Store
+Icon?
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.log
+.env
+
+# Collected data (videos, comments, personal info) stays local
+**/downloads/
+**/browser-profile/
+*/metadata.csv
+*/comments.csv
+*/comments_done.txt
+*/captions_done.txt
+coding-desk/coding_data/
+
+# Duplicate copy left from unzipping
+coding-desk/coding-desk/
+
+# Symlink to a local ffmpeg binary inside .venv
+**/.tools/
