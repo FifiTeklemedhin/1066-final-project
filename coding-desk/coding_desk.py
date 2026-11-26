@@ -936,6 +936,14 @@ INDEX_HTML = r'''<!doctype html>
   .dd .opt { display:flex; align-items:center; gap:8px; padding:6px 10px; cursor:pointer; font-size:13px; }
   .dd .opt.on, .dd .opt:hover { background:var(--sunk); }
   .dd .opt .pth { color:var(--muted); font-size:12px; }
+  .dd { max-height:300px; }
+  .dd.up { top:auto; bottom:calc(100% + 3px); box-shadow:0 -8px 24px rgba(0,0,0,.18); }
+  .dd .opt { gap:6px; padding-top:5px; padding-bottom:5px; }
+  .dd .opt .tog { width:20px; height:20px; flex:none; display:inline-grid; place-items:center; border:0; padding:0; border-radius:5px; background:transparent; color:var(--muted); font-size:12px; line-height:1; }
+  .dd .opt button.tog:hover { background:var(--line); color:var(--ink); }
+  .dd .opt.ctx .nm { color:var(--muted); }
+  .dd .opt.applied .nm { font-weight:650; }
+  .dd .opt .ok { margin-left:auto; color:var(--ok); font-size:11.5px; font-weight:600; }
   .dd .none { padding:8px 10px; color:var(--muted); font-size:13px; }
   .codes label.chk { border-left:4px solid var(--cc, var(--line)); }
   .codes label.chk:has(input:checked) { border-color:var(--cc, var(--mark)); background:color-mix(in srgb,var(--cc, var(--mark)) 16%,transparent); }
@@ -1157,7 +1165,7 @@ INDEX_HTML = r'''<!doctype html>
         <textarea id="note" rows="2" placeholder="What's happening here? (Enter saves, Shift+Enter for a new line, Esc cancels)"></textarea>
         <div class="codebox">
           <div class="codes" id="quick"></div>
-          <div class="picker"><input type="text" id="codeSearch" autocomplete="off" placeholder="Add a code: search or create (Alt+C)"><div class="dd" id="codeDD" hidden></div></div>
+          <div class="picker"><input type="text" id="codeSearch" autocomplete="off" placeholder="Add a code: browse, search or create (Alt+C)"><div class="dd" id="codeDD" hidden></div></div>
           <div class="applied" id="applied"></div>
           <div class="codes" id="fields"></div>
         </div>
@@ -1458,10 +1466,12 @@ function inRange(el) {                  // a typed number outside the range is f
   if (!ok) toast("Use a number " + (isFinite(lo) && isFinite(hi) ? "from " + lo + " to " + hi : isFinite(lo) ? "of at least " + lo : "of at most " + hi));
   return ok;
 }
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const HK = IS_MAC ? "\u2325" : "Alt+", HK_NAME = IS_MAC ? "Option+" : "Alt+";   // what the code hotkeys are pressed with
 function renderComposer() {
   const byId = codeMap();
   $("quick").innerHTML = codes().filter(c => c.hotkey).sort((a, b) => a.hotkey - b.hotkey).map(c =>
-    `<label class="chk" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId) + (c.definition ? " - " + c.definition : ""))}"><input type="checkbox" data-c="${c.id}"><span>${esc(c.name)}</span> <kbd>${c.hotkey}</kbd></label>`).join("");
+    `<label class="chk" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId) + (c.definition ? " - " + c.definition : "") + "\nShortcut: " + HK_NAME + c.hotkey + " ticks or unticks this code")}"><input type="checkbox" data-c="${c.id}"><span>${esc(c.name)}</span> <kbd title="Keyboard shortcut: ${HK_NAME}${c.hotkey}">${HK}${c.hotkey}</kbd></label>`).join("");
   $("fields").innerHTML = fieldCols().map(c => {
     const tip = esc(c.definition || "");
     if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}${rangeHint(c)}<input type="number" step="any" ${rangeAttrs(c)} data-c="${c.id}"></label>`;
@@ -1517,19 +1527,42 @@ $("applied").addEventListener("click", e => { const b = e.target.closest("[data-
 
 /* ---- the code picker: type to search, or type a new name (Humor > Dark humor) to create it ---- */
 let ddIdx = 0, ddItems = [];
+const ddOpen = new Set();                 // codes whose sub-codes are expanded in the picker
 const normQ = s => s.replace(/\s*>\s*/g, " > ").replace(/\s+/g, " ").trim();
 function ddBuild() {
-  const raw = $("codeSearch").value, q = normQ(raw), byId = codeMap();
+  const raw = $("codeSearch").value, q = normQ(raw), byId = codeMap(), tree = codeTree(codes());
   const words = q.toLowerCase().replace(/>/g, " ").split(/\s+/).filter(Boolean);
-  ddItems = codeTree(codes()).filter(t => S.pending.vals[t.col.id] !== true && words.every(w => t.path.toLowerCase().includes(w)))
-    .slice(0, 40).map(t => ({ id:t.col.id, label:pathLabel(t.col, byId), color:colorOf(t.col, byId) }));
-  if (q && !codeTree(codes()).some(t => t.path.toLowerCase() === q.toLowerCase())) ddItems.push({ create:true, text:q });
+  const hasKids = new Set(tree.filter(t => t.col.parent).map(t => t.col.parent));
+  const ancestors = c => { const a = []; let cur = byId[c.parent], n = 0; while (cur && n++ < 8) { a.push(cur.id); cur = byId[cur.parent]; } return a; };
+  let rows;
+  if (!words.length) {                    // browsing: a tree, expanded only where you opened it
+    rows = tree.filter(t => ancestors(t.col).every(id => ddOpen.has(id))).map(t => ({ t, match:true }));
+  } else {                                // searching: matches, plus their parents for context
+    const hit = new Set(tree.filter(t => words.every(w => t.path.toLowerCase().includes(w))).map(t => t.col.id)), show = new Set(hit);
+    hit.forEach(id => ancestors(byId[id]).forEach(a => show.add(a)));
+    rows = tree.filter(t => show.has(t.col.id)).map(t => ({ t, match:hit.has(t.col.id) }));
+  }
+  ddItems = rows.map(({ t, match }) => ({ id:t.col.id, depth:t.depth, name:t.col.name, color:colorOf(t.col, byId), kids:hasKids.has(t.col.id),
+    open: words.length ? true : ddOpen.has(t.col.id), applied:S.pending.vals[t.col.id] === true, match, def:t.col.definition || "", path:t.path }));
+  if (q && !tree.some(t => t.path.toLowerCase() === q.toLowerCase())) ddItems.push({ create:true, text:q });
   ddIdx = Math.min(ddIdx, Math.max(ddItems.length - 1, 0));
   $("codeDD").innerHTML = ddItems.length ? ddItems.map((it, i) => it.create
-    ? `<div class="opt${i === ddIdx ? " on" : ""}" data-i="${i}"><span class="cdot" style="--cc:var(--mark)"></span><span>Create new code <b>${esc(it.text)}</b></span></div>`
-    : `<div class="opt${i === ddIdx ? " on" : ""}" data-i="${i}"><span class="cdot" style="--cc:${it.color}"></span><span>${esc(it.label)}</span></div>`).join("")
-    : `<div class="none">${codes().length ? "Every code is already applied." : "No codes yet. Type a name to create one."}</div>`;
+    ? `<div class="opt${i === ddIdx ? " on" : ""}" data-i="${i}"><span class="tog"></span><span class="cdot" style="--cc:var(--mark)"></span><span>Create new code <b>${esc(it.text)}</b></span></div>`
+    : `<div class="opt${i === ddIdx ? " on" : ""}${it.match ? "" : " ctx"}${it.applied ? " applied" : ""}" data-i="${i}" style="padding-left:${8 + it.depth * 18}px" title="${esc(it.path + (it.def ? " \u2014 " + it.def : ""))}">`
+      + (it.kids ? `<button type="button" class="tog" data-tog="${i}" tabindex="-1" aria-label="${it.open ? "Collapse" : "Expand"} ${esc(it.name)}">${it.open ? "\u25be" : "\u25b8"}</button>` : `<span class="tog"></span>`)
+      + `<span class="cdot" style="--cc:${it.color}"></span><span class="nm">${esc(it.name)}</span>${it.applied ? `<span class="ok">\u2713 applied</span>` : ""}</div>`).join("")
+    : `<div class="none">No codes yet. Type a name to create one.</div>`;
   $("codeDD").hidden = false;
+  // open upward when the box sits low in its card, and never taller than the room available
+  const r = $("codeSearch").getBoundingClientRect(), box = $("stage").getBoundingClientRect();
+  const below = Math.min(box.bottom, innerHeight) - r.bottom - 8, above = r.top - Math.max(box.top, 0) - 8, up = below < 240 && above > below;
+  $("codeDD").classList.toggle("up", up); $("codeDD").style.maxHeight = Math.max(140, Math.min(320, up ? above : below)) + "px";
+  const on = $("codeDD").querySelector(".opt.on"); if (on) on.scrollIntoView({ block:"nearest" });
+}
+function ddToggle(i, open) {              // expand / collapse a code's sub-codes (browsing only)
+  const it = ddItems[i]; if (!it || !it.kids || $("codeSearch").value.trim()) return;
+  if (open === undefined ? !ddOpen.has(it.id) : open) ddOpen.add(it.id); else ddOpen.delete(it.id);
+  ddBuild();
 }
 function ddHide() { $("codeDD").hidden = true; }
 async function ddChoose(i) {
@@ -1538,7 +1571,9 @@ async function ddChoose(i) {
   if (it.create) { try { id = await createCode(it.text); } catch (err) { toast(err.message); return; } }
   if (!S.cur) return;
   if (S.pending.t == null) S.pending.t = v.currentTime;
-  S.pending.vals[id] = true; $("codeSearch").value = ""; ddIdx = 0; fillComposer(); ddBuild();
+  if (it.applied) delete S.pending.vals[id]; else S.pending.vals[id] = true;          // clicking an applied code removes it
+  const browsing = !$("codeSearch").value.trim();
+  $("codeSearch").value = ""; if (!browsing) ddIdx = 0; fillComposer(); ddBuild();
 }
 async function createCode(text) {                 // "Humor > Dark humor" creates both levels as needed
   const parts = text.split(">").map(x => x.trim()).filter(Boolean); if (!parts.length) throw new Error("Type a name for the code");
@@ -1563,8 +1598,18 @@ $("codeSearch").addEventListener("keydown", e => {
   else if (e.key === "ArrowUp") { e.preventDefault(); ddIdx = Math.max(ddIdx - 1, 0); ddBuild(); }
   else if (e.key === "Enter") { e.preventDefault(); ddChoose(ddIdx); }
   else if (e.key === "Escape") { e.preventDefault(); ddHide(); $("codeSearch").value = ""; $("note").focus(); }
+  else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && !$("codeSearch").value) {
+    const it = ddItems[ddIdx]; if (!it || it.create) return; e.preventDefault();
+    if (e.key === "ArrowRight") { if (it.kids && !it.open) ddToggle(ddIdx, true); else if (it.kids) { ddIdx++; ddBuild(); } }
+    else if (it.kids && it.open) ddToggle(ddIdx, false);
+    else { const par = codeMap()[codes().find(c => c.id === it.id).parent]; if (par) { ddIdx = Math.max(0, ddItems.findIndex(x => x.id === par.id)); ddBuild(); } }
+  }
 });
-$("codeDD").addEventListener("mousedown", e => { e.preventDefault(); const o = e.target.closest(".opt"); if (o) ddChoose(+o.dataset.i); });
+$("codeDD").addEventListener("mousedown", e => {
+  e.preventDefault();                     // keep focus in the search box
+  const t = e.target.closest("[data-tog]"); if (t) { ddIdx = +t.dataset.tog; ddToggle(ddIdx); return; }
+  const o = e.target.closest(".opt"); if (o) ddChoose(+o.dataset.i);
+});
 async function saveNote() {
   const p = S.pending, text = $("note").value.trim();
   if (!S.cur) return toast("Choose a video first");
