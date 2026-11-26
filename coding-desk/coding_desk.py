@@ -944,6 +944,7 @@ INDEX_HTML = r'''<!doctype html>
   .dd .opt.ctx .nm { color:var(--muted); }
   .dd .opt.applied .nm { font-weight:650; }
   .dd .opt .ok { margin-left:auto; color:var(--ok); font-size:11.5px; font-weight:600; }
+  .dd .opt .hk { margin-left:auto; } .dd .opt .ok + .hk { margin-left:8px; }
   .dd .none { padding:8px 10px; color:var(--muted); font-size:13px; }
   .codes label.chk { border-left:4px solid var(--cc, var(--line)); }
   .codes label.chk:has(input:checked) { border-color:var(--cc, var(--mark)); background:color-mix(in srgb,var(--cc, var(--mark)) 16%,transparent); }
@@ -1164,7 +1165,6 @@ INDEX_HTML = r'''<!doctype html>
         </div>
         <textarea id="note" rows="2" placeholder="What's happening here? (Enter saves, Shift+Enter for a new line, Esc cancels)"></textarea>
         <div class="codebox">
-          <div class="codes" id="quick"></div>
           <div class="picker"><input type="text" id="codeSearch" autocomplete="off" placeholder="Add a code: browse, search or create (Alt+C)"><div class="dd" id="codeDD" hidden></div></div>
           <div class="applied" id="applied"></div>
           <div class="codes" id="fields"></div>
@@ -1470,8 +1470,6 @@ const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const HK = IS_MAC ? "\u2325" : "Alt+", HK_NAME = IS_MAC ? "Option+" : "Alt+";   // what the code hotkeys are pressed with
 function renderComposer() {
   const byId = codeMap();
-  $("quick").innerHTML = codes().filter(c => c.hotkey).sort((a, b) => a.hotkey - b.hotkey).map(c =>
-    `<label class="chk" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId) + (c.definition ? " - " + c.definition : "") + "\nShortcut: " + HK_NAME + c.hotkey + " ticks or unticks this code")}"><input type="checkbox" data-c="${c.id}"><span>${esc(c.name)}</span> <kbd title="Keyboard shortcut: ${HK_NAME}${c.hotkey}">${HK}${c.hotkey}</kbd></label>`).join("");
   $("fields").innerHTML = fieldCols().map(c => {
     const tip = esc(c.definition || "");
     if (c.type === "number") return `<label class="fld" title="${tip}">${esc(c.name)}${rangeHint(c)}<input type="number" step="any" ${rangeAttrs(c)} data-c="${c.id}"></label>`;
@@ -1489,7 +1487,7 @@ function fillComposer() {
   const p = S.pending;
   $("ts").value = p.t == null ? "" : fmt(p.t);
   $("tsHint").hidden = p.t != null;
-  document.querySelectorAll("#quick [data-c], #fields [data-c]").forEach(el => {
+  document.querySelectorAll("#fields [data-c]").forEach(el => {
     const val = p.vals[el.dataset.c];
     if (el.type === "checkbox") el.checked = val === true; else el.value = val == null ? "" : val;
   });
@@ -1522,7 +1520,7 @@ function onCodeInput(e) {
   if (val == null) delete S.pending.vals[id]; else S.pending.vals[id] = val;
   renderApplied();
 }
-$("quick").addEventListener("input", onCodeInput); $("fields").addEventListener("input", onCodeInput);
+$("fields").addEventListener("input", onCodeInput);
 $("applied").addEventListener("click", e => { const b = e.target.closest("[data-rm]"); if (!b) return; delete S.pending.vals[b.dataset.rm]; fillComposer(); $("note").focus(); });
 
 /* ---- the code picker: type to search, or type a new name (Humor > Dark humor) to create it ---- */
@@ -1543,14 +1541,15 @@ function ddBuild() {
     rows = tree.filter(t => show.has(t.col.id)).map(t => ({ t, match:hit.has(t.col.id) }));
   }
   ddItems = rows.map(({ t, match }) => ({ id:t.col.id, depth:t.depth, name:t.col.name, color:colorOf(t.col, byId), kids:hasKids.has(t.col.id),
-    open: words.length ? true : ddOpen.has(t.col.id), applied:S.pending.vals[t.col.id] === true, match, def:t.col.definition || "", path:t.path }));
+    open: words.length ? true : ddOpen.has(t.col.id), applied:S.pending.vals[t.col.id] === true, match, def:t.col.definition || "", path:t.path, hotkey:t.col.hotkey }));
   if (q && !tree.some(t => t.path.toLowerCase() === q.toLowerCase())) ddItems.push({ create:true, text:q });
   ddIdx = Math.min(ddIdx, Math.max(ddItems.length - 1, 0));
   $("codeDD").innerHTML = ddItems.length ? ddItems.map((it, i) => it.create
     ? `<div class="opt${i === ddIdx ? " on" : ""}" data-i="${i}"><span class="tog"></span><span class="cdot" style="--cc:var(--mark)"></span><span>Create new code <b>${esc(it.text)}</b></span></div>`
     : `<div class="opt${i === ddIdx ? " on" : ""}${it.match ? "" : " ctx"}${it.applied ? " applied" : ""}" data-i="${i}" style="padding-left:${8 + it.depth * 18}px" title="${esc(it.path + (it.def ? " \u2014 " + it.def : ""))}">`
       + (it.kids ? `<button type="button" class="tog" data-tog="${i}" tabindex="-1" aria-label="${it.open ? "Collapse" : "Expand"} ${esc(it.name)}">${it.open ? "\u25be" : "\u25b8"}</button>` : `<span class="tog"></span>`)
-      + `<span class="cdot" style="--cc:${it.color}"></span><span class="nm">${esc(it.name)}</span>${it.applied ? `<span class="ok">\u2713 applied</span>` : ""}</div>`).join("")
+      + `<span class="cdot" style="--cc:${it.color}"></span><span class="nm">${esc(it.name)}</span>${it.applied ? `<span class="ok">\u2713 applied</span>` : ""}`
+      + (it.hotkey ? `<kbd class="hk" title="Keyboard shortcut: ${HK_NAME}${it.hotkey} adds or removes this code">${HK}${it.hotkey}</kbd>` : "") + `</div>`).join("")
     : `<div class="none">No codes yet. Type a name to create one.</div>`;
   $("codeDD").hidden = false;
   // open upward when the box sits low in its card, and never taller than the room available
