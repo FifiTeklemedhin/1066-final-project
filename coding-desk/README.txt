@@ -68,6 +68,9 @@ everyone who coded that video, and properties_by who filled in its video propert
 exactly what you picked, and each code has a 1/0 column (a sub-code also marks its parent unless you turn
 that off in Settings). The Download button in the app gets any of them, or all three in one zip.
 (Settings can also copy each video's info onto every note row if you want one flat sheet.)
+Column names: codes are named by their full path ('Polarizing rhetoric > Us vs. them'), which Excel and pandas
+handle fine. For R or Stata, Settings > Spreadsheet column names switches to short safe names
+(polarizing_us_vs_them); codebook.csv's short_name column always maps each short name to its full path.
 
 Safety: it only listens on your own computer, needs a random per-launch key, refuses requests from other
 websites, only accepts tiktok.com and youtube.com links, and runs no logins of its own.

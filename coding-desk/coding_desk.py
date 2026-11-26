@@ -104,6 +104,7 @@ DEFAULT_SETTINGS = {
     "setup_done": False,         # False until the person has chosen their metadata (first-run screen)
     "repeat_video_info": False,  # True = also copy each video's metadata + properties onto every note row (one flat sheet)
     "rollup_codes": True,        # True = coding a sub-code (Dark humor) also counts toward its parent (Humor) in the exports
+    "column_names": "full",      # full = 'Humor > Dark humor' | short = humor_dark_humor (safe for R / Stata)
 }
 # Video properties: questions about the video as a whole (a "property sheet" for each video), unlike note codes
 # which tag a single moment. These three are starter examples; they can be edited or deleted.
@@ -503,9 +504,49 @@ def fixed_headers():
             "status", "notes_count"} | set(META_KEYS)
 
 
+def safe_name(text: str, maxlen: int = 32) -> str:
+    """A column name R and Stata accept: lowercase letters, digits and _, starting with a letter, at most 32 characters."""
+    out = re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "x"
+    if not out[0].isalpha():
+        out = "v_" + out
+    return out[:maxlen].rstrip("_")
+
+
+def _unique(base: str, taken: set, maxlen: int = 32) -> str:
+    cand, n = base[:maxlen].rstrip("_"), 2
+    while cand in taken:
+        suf = f"_{n}"
+        cand, n = base[:maxlen - len(suf)].rstrip("_") + suf, n + 1
+    taken.add(cand)
+    return cand
+
+
+def short_names(cols) -> dict:
+    """{column id: short name} for codes and note fields. A sub-code is its top-level code's first word plus its own
+    name (Polarizing rhetoric > Out-group derogation > Mockery -> polarizing_mockery), so names stay short and readable."""
+    by_id, _, anc = code_tables(cols)
+    taken = {h.lower() for h in fixed_headers()} | set(META_KEYS)
+    out = {}
+    for c in cols:
+        if c["type"] == "bool" and anc.get(c["id"]):
+            top = by_id[anc[c["id"]][-1]]
+            base = safe_name(top["name"]).split("_")[0][:12] + "_" + safe_name(c["name"])
+        else:
+            base = safe_name(c["name"])
+        out[c["id"]] = _unique(base, taken)
+    return out
+
+
+def short_mode() -> bool:
+    return state["settings"].get("column_names") == "short"
+
+
 def prop_headers(props, prefix=""):
     """Column names for video properties. In the videos file they are plain; on the flat notes sheet they get a
     'video_' prefix so they can't be confused with a note code of the same name."""
+    if short_mode():
+        taken = {h.lower() for h in fixed_headers()} | set(META_KEYS)
+        return [_unique(safe_name(prefix + (p["name"] or "property")), taken) for p in props]
     taken, out = {h.lower() for h in fixed_headers()}, []
     for p in props:
         base = prefix + ((p["name"] or "").strip() or "property")
@@ -521,6 +562,9 @@ def prop_headers(props, prefix=""):
 def unique_headers(cols, avoid=()):
     """Column names for the coding columns. Yes/no codes use their full path ('Humor > Dark humor') so a sub-code
     can never be confused with another code of the same name."""
+    if short_mode():
+        sn, taken = short_names(cols), {h.lower() for h in avoid}
+        return [_unique(sn[c["id"]], taken) for c in cols]
     _, paths, _ = code_tables(cols)
     seen, out = {}, []
     reserved = {h.lower() for h in fixed_headers()} | {h.lower() for h in avoid}
@@ -598,7 +642,10 @@ def build_videos_export(max_videos=None):
     by_id, paths, anc = code_tables(cols)
     rollup = bool(s.get("rollup_codes", True))
     tagged = []
-    for c in bools:
+    if short_mode():                                       # n_<short name>, still within 32 characters
+        sn, taken = short_names(cols), set()
+        tagged = [_unique("n_" + sn[c["id"]], taken) for c in bools]
+    for c in (bools if not short_mode() else []):
         base, n = "notes_tagged_" + (paths.get(c["id"]) or "code"), 2
         name = base
         while name.lower() in {t.lower() for t in tagged}:
@@ -635,6 +682,9 @@ To combine them, join coded_notes.csv to videos.csv on the video_file column
 (VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas). Use video_file, not video_folder:
 a TikTok creator's videos share one folder.
 
+Column names: by default codes are named by their full path ('Humor > Dark humor'). Settings can switch to short
+names safe for R and Stata (humor_dark_humor); codebook.csv's short_name column always maps one to the other.
+
 Who coded what: coded_notes.csv's coder column is the person who wrote each note. In videos.csv,
 coders lists everyone with notes on that video, and properties_by is who last saved its video properties.
 """
@@ -656,18 +706,21 @@ def build_codebook() -> bytes:
     import io
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["column", "type", "choices or range", "definition", "applies_to", "parent", "hotkey"])
+    w.writerow(["column", "short_name", "type", "choices or range", "definition", "applies_to", "parent", "hotkey"])
     label = {"bool": "yes/no", "text": "text", "number": "number", "choice": "pick one"}
     by_id, paths, _ = code_tables(state["columns"])
+    sn = short_names(state["columns"])
+    taken = {h.lower() for h in fixed_headers()} | set(META_KEYS)
+    psn = [_unique(safe_name(c["name"] or "property"), taken) for c in state["properties"]]
     for c in state["columns"]:
         if c["type"] == "bool":
             parent = paths.get(c.get("parent") or "", "")
-            w.writerow([paths[c["id"]], "yes/no", "", c.get("definition", ""), "each note", parent, c.get("hotkey") or ""])
+            w.writerow([paths[c["id"]], sn[c["id"]], "yes/no", "", c.get("definition", ""), "each note", parent, c.get("hotkey") or ""])
         else:
-            w.writerow([c["name"], label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
+            w.writerow([c["name"], sn[c["id"]], label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
                         c.get("definition", ""), "each note", "", ""])
-    for c in state["properties"]:
-        w.writerow([c["name"], label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
+    for c, short in zip(state["properties"], psn):
+        w.writerow([c["name"], short, label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
                     c.get("definition", ""), "whole video", "", ""])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
@@ -790,6 +843,7 @@ SETTING_RULES = {
     "empty_bool": ("0", "FALSE", "no", "blank"),
     "empty_number": ("blank", "0"),
     "empty_text": ("blank", "NA"),
+    "column_names": ("full", "short"),
 }
 
 
@@ -1216,6 +1270,7 @@ INDEX_HTML = r'''<!doctype html>
     <label><input type="checkbox" id="sPause"> Pause the video and capture the time when I start typing</label>
     <label><input type="checkbox" id="sResume"> Keep playing after I save a note</label>
     <label><input type="checkbox" id="sRollup"> Count a sub-code toward its parent code in the spreadsheets<small style="display:block;color:var(--muted)">On: coding "Dark humor" also marks "Humor" in the Humor column. Off: only the exact code you picked is marked.</small></label>
+    <label class="fld2"><span>Spreadsheet column names</span><select id="sCols"><option value="full">Full code paths: Polarizing rhetoric &gt; Us vs. them (easy to read; fine in Excel, pandas)</option><option value="short">Short names for R / Stata: polarizing_us_vs_them</option></select><small>Short names use only lowercase letters, numbers and _, and fit Stata's 32-character limit. codebook.csv always lists both.</small></label>
     <label><input type="checkbox" id="sRepeat"> Also copy each video's metadata and properties onto every row of coded_notes.csv<small style="display:block;color:var(--muted)">Off by default: those live in videos.csv, and you join the two files on video_file. Turn this on if you want one flat sheet.</small></label>
   </div>
   <div class="df"><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
@@ -1768,7 +1823,7 @@ $("btnSettings").onclick = () => {
   $("sCoder").value = s.coder_name; $("sSeek").value = s.seek_step; $("sLib").value = s.library_path;
   $("sLibNow").textContent = "Using: " + S.info.library_path + (S.info.library_exists ? "" : "  (folder not found)");
   $("sBool").value = s.empty_bool; $("sNum").value = s.empty_number; $("sText").value = s.empty_text;
-  $("sPause").checked = s.pause_on_typing; $("sResume").checked = s.resume_after_save; $("sRepeat").checked = !!s.repeat_video_info; $("sRollup").checked = s.rollup_codes !== false;
+  $("sPause").checked = s.pause_on_typing; $("sResume").checked = s.resume_after_save; $("sRepeat").checked = !!s.repeat_video_info; $("sRollup").checked = s.rollup_codes !== false; $("sCols").value = s.column_names || "full";
   $("sMetaNow").textContent = (s.metadata_fields || []).length + " fields chosen";
   $("dlgSettings").showModal();
 };
@@ -1777,7 +1832,7 @@ $("sSave").onclick = async () => {
   const before = S.info.library_path;
   const r = await api("/api/settings", { coder_name:$("sCoder").value, seek_step:$("sSeek").value, library_path:$("sLib").value,
     empty_bool:$("sBool").value, empty_number:$("sNum").value, empty_text:$("sText").value,
-    pause_on_typing:$("sPause").checked, resume_after_save:$("sResume").checked, repeat_video_info:$("sRepeat").checked, rollup_codes:$("sRollup").checked });
+    pause_on_typing:$("sPause").checked, resume_after_save:$("sResume").checked, repeat_video_info:$("sRepeat").checked, rollup_codes:$("sRollup").checked, column_names:$("sCols").value });
   S.settings = r.settings; S.info.library_path = r.library_path; S.info.library_exists = r.library_exists; if (r.collect) { S.info.collect = r.collect; renderCollectNotes(); }
   $("dlgSettings").close(); renderFoot(); toast("Settings saved");
   if (r.library_path !== before) { S.cur = null; v.removeAttribute("src"); v.load(); renderNotes(); await refreshLibrary(); }

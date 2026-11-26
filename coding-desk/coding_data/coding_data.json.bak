@@ -35,7 +35,8 @@
   ],
   "setup_done": true,
   "repeat_video_info": false,
-  "rollup_codes": true
+  "rollup_codes": true,
+  "column_names": "short"
  },
  "columns": [
   {
