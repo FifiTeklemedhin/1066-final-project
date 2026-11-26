@@ -855,6 +855,7 @@ INDEX_HTML = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Coding Desk</title>
 <link rel="stylesheet" href="/web/analyze.css">
+<link rel="stylesheet" href="/web/tour.css">
 <style>
   :root {
     --bg:#e9edf1; --panel:#ffffff; --sunk:#f2f5f8; --ink:#141a21; --muted:#5b6774; --line:#d2d9e0;
@@ -891,6 +892,7 @@ INDEX_HTML = r'''<!doctype html>
   header .sp { flex:1; }
   header .who { color:var(--muted); font-size:13px; background:transparent; border-color:transparent; padding:5px 8px; }
   header .who:hover { border-color:var(--line); background:var(--sunk); }
+  header .tourbtn { width:32px; height:32px; padding:0; border-radius:50%; font-weight:700; color:var(--chan); }
   header .who .edit { color:var(--chan); font-weight:600; margin-left:4px; }
   .grid { display:grid; grid-template-columns:260px minmax(330px,430px) minmax(380px,1fr); gap:12px; padding:12px; min-height:0; }
   .grid.nolib { grid-template-columns:minmax(330px,430px) minmax(380px,1fr); }
@@ -1100,6 +1102,7 @@ INDEX_HTML = r'''<!doctype html>
     <button id="btnCodebook">Codebook</button>
     <button id="btnMeta">Metadata</button>
     <button id="btnSettings">Settings</button>
+    <button id="btnTour" class="tourbtn" type="button" title="Take the tour" aria-label="Take the tour">?</button>
   </header>
 
   <div class="collect" id="collect" hidden>
@@ -2115,6 +2118,7 @@ setInterval(collectPoll, 2000);
 })();
 </script>
 <script src="/web/analyze.js"></script>
+<script src="/web/tour.js"></script>
 </body>
 </html>
 '''
@@ -2423,7 +2427,8 @@ def text_data() -> dict:
 
 
 WEB_DIR = ROOT / "web"
-WEB_FILES = {"analyze.js": "text/javascript; charset=utf-8", "analyze.css": "text/css; charset=utf-8"}
+WEB_FILES = {"analyze.js": "text/javascript; charset=utf-8", "analyze.css": "text/css; charset=utf-8",
+             "tour.js": "text/javascript; charset=utf-8", "tour.css": "text/css; charset=utf-8"}
 
 
 def collect_status() -> dict:

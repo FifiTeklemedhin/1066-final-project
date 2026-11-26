@@ -14,6 +14,10 @@ Starting it
   The first start installs the video downloader for you (about a minute). Coding alone works on any
   Python 3, so if collecting can't be set up, the Code tab still works.
 
+New to it? A short guided tour opens the first time (spotlight + arrows, about a minute).
+Replay it anytime with the ? button at the top right. (To show it again as if new, open the app with ?tour=1
+added to its address, e.g. http://127.0.0.1:8766/?tour=1)
+
 Collect tab
   Pick TikTok or YouTube, paste links (or, for YouTube, type search keywords), press Start collecting.
   TikTok links that work: a video, a profile (https://www.tiktok.com/@name), a hashtag page, a collection,

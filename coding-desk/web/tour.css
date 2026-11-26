@@ -1,0 +1,35 @@
+/* Coding Desk: guided tour. A spotlight on one feature, a short bubble, an arrow. */
+.tour-block { position: fixed; inset: 0; z-index: 900; background: rgba(8, 12, 18, .58); transition: clip-path .25s ease; }
+.tour-ring { position: fixed; z-index: 901; border-radius: 10px; pointer-events: none; box-shadow: 0 0 0 3px #ffb347, 0 0 0 8px rgba(255, 179, 71, .35);
+             transition: all .25s ease; animation: tour-pulse 1.6s ease-in-out infinite; }
+@keyframes tour-pulse { 50% { box-shadow: 0 0 0 3px #ffb347, 0 0 0 14px rgba(255, 179, 71, 0); } }
+@media (prefers-reduced-motion: reduce) { .tour-ring, .tour-block, .tour-tip { animation: none; transition: none; } }
+.tour-tip { position: fixed; z-index: 902; width: max-content; max-width: min(300px, calc(100vw - 32px)); background: #fff; color: #141a21; border-radius: 12px;
+            padding: 12px 14px 10px; box-shadow: 0 12px 34px rgba(0, 0, 0, .3); font: 14px/1.4 var(--sans, system-ui); transition: top .25s ease, left .25s ease; }
+.tour-tip .tt { font-size: 15.5px; font-weight: 650; margin: 0 0 2px; letter-spacing: -.01em; }
+.tour-tip .tx { margin: 0; color: #46525e; }
+.tour-tip .tx kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid #ccd3da; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #f2f5f8; color: #141a21; }
+.tour-tip .do { margin: 8px 0 0; font-weight: 650; color: #b4560a; display: flex; align-items: center; gap: 6px; }
+.tour-tip .do::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #ff8a1f; animation: tour-blink 1s ease-in-out infinite; }
+@keyframes tour-blink { 50% { opacity: .25; } }
+.tour-tip .bar { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.tour-tip .dots { display: flex; gap: 4px; margin-right: auto; }
+.tour-tip .dots i { width: 6px; height: 6px; border-radius: 50%; background: #d4dae0; }
+.tour-tip .dots i.on { background: #d9480f; width: 16px; border-radius: 3px; }
+.tour-tip button { white-space: nowrap; font: inherit; font-size: 13px; border-radius: 7px; padding: 5px 11px; cursor: pointer; border: 1px solid #ccd3da; background: #fff; color: #141a21; }
+.tour-tip button.pri { background: #d9480f; border-color: #d9480f; color: #fff; font-weight: 650; }
+.tour-tip button.skip { border-color: transparent; color: #6b7682; padding: 5px 6px; }
+.tour-arrow { position: absolute; width: 14px; height: 14px; background: #fff; transform: rotate(45deg); }
+.tour-tip.center { top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); max-width: min(360px, calc(100vw - 32px)); text-align: center; padding: 22px 22px 16px; }
+.tour-tip.center .tt { font-size: 20px; }
+.tour-tip.center .bar { justify-content: center; }
+.tour-tip.center .dots { display: none; }
+.tour-tip .big { font-size: 34px; line-height: 1; margin-bottom: 6px; }
+@media (prefers-color-scheme: dark) {
+  .tour-tip, .tour-arrow { background: #1e262e; color: #e7edf3; }
+  .tour-tip .tx { color: #a9b5c1; }
+  .tour-tip .do { color: #ffa25c; }
+  .tour-tip button { background: #1e262e; color: #e7edf3; border-color: #3a4652; }
+  .tour-tip .dots i { background: #3a4652; }
+  .tour-tip .tx kbd { background: #10151a; color: #e7edf3; border-color: #3a4652; }
+}
