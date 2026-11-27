@@ -2,7 +2,8 @@
    Views for qualitative / mixed-methods analysis of coded video:
      frequencies, codes compared across groups, co-occurrence (matrix + network), codeline, intercoder reliability.
    Every chart drills down to the coded segments behind it, and every view downloads its table as CSV.
-   Counting rule: a parent code counts every note coded with it or any of its sub-codes (like MAXQDA / NVivo).
+   Counting rule follows Settings > "Count a sub-code toward its parent code" (the same rule the CSV exports use):
+   on, a parent code counts every note coded with it or any of its sub-codes (like MAXQDA / NVivo); off, exact codes only.
    Uses globals from the main page: api, esc, S, toast, openVideoAt. */
 (function () {
   "use strict";
@@ -13,7 +14,7 @@
     ["cooc", "Co-occurrence", "Which codes appear together"],
     ["network", "Code network", "Codes linked by co-occurrence"],
     ["codeline", "Codeline", "Where codes fall within videos"],
-    ["irr", "Intercoder reliability", "Agreement between two coders"],
+    ["irr", "Intercoder reliability", "Video-level agreement, two coders"],
     ["-", "Text"],
     ["words", "Distinctive words", "Words that set one group apart"],
     ["kwic", "Keyword in context", "Every use of a word, in its sentence"],
@@ -47,7 +48,9 @@
   const coderColor = i => ["var(--s1)", "var(--s2)", "var(--s3)"][i] || "var(--muted)";
   function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967295; }
   function csvDownload(name, head, rows) {
-    const q = v => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const q = v => { let s = v == null ? "" : String(v);
+      if (typeof v === "string" && /^[=+\-@\t\r]/.test(s) && !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(s.trim())) s = "'" + s;   // never runs as a formula in Excel
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const text = "﻿" + [head, ...rows].map(r => r.map(q).join(",")).join("\r\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = name; a.click(); URL.revokeObjectURL(a.href);
   }
@@ -79,13 +82,16 @@
     const vids = d.videos.filter(v => (!A.f.platform || v.platform === A.f.platform) && (!A.f.status || (A.f.status === "done" ? v.done : !v.done)));
     const vset = new Set(vids.map(v => v.key));
     const notes = d.notes.filter(n => vset.has(n.video) && (coder === "*" || (n.coder || "(no name)") === coder));
-    const eff = n => { if (!n._eff) { const s = new Set(n.codes); n.codes.forEach(id => (byId[id] ? byId[id].ancestors : []).forEach(a => s.add(a))); n._eff = s; } return n._eff; };
+    const roll = d.rollup !== false;                     // Settings: count sub-codes toward their parents (as the exports do)
+    d.notes.forEach(n => { delete n._eff; });
+    const eff = n => { if (!n._eff) { const s = new Set(n.codes); if (roll) n.codes.forEach(id => (byId[id] ? byId[id].ancestors : []).forEach(a => s.add(a))); n._eff = s; } return n._eff; };
     const coded = vids.filter(v => notes.some(n => n.video === v.key));
     const visible = tree.filter(c => c.depth < A.f.depth);
     const vByKey = Object.fromEntries(d.videos.map(v => [v.key, v]));
-    const related = (a, b) => byId[a].ancestors.includes(b) || byId[b].ancestors.includes(a);
-    M = { byId, tree, visible, coders, coderCount, coder, vids, coded, notes, eff, vByKey, related };
+    const related = (a, b) => roll && (byId[a].ancestors.includes(b) || byId[b].ancestors.includes(a));   // only always-together when rolled up
+    M = { byId, tree, visible, coders, coderCount, coder, vids, coded, notes, eff, vByKey, related, roll };
   }
+  const rollNote = () => M.roll ? "Counts include sub-codes." : "Exact codes only: sub-codes don't count toward their parents (Settings).";
   const notesWith = (id, notes = M.notes) => notes.filter(n => M.eff(n).has(id));
   const videosWith = (id, notes = M.notes) => new Set(notesWith(id, notes).map(n => n.video));
   const codeLabel = (c, extra = "") => `<span class="an-code d${c.depth}" style="--cc:${c.color || colorOf(c)};padding-left:${c.depth * 16}px" title="${esc(c.path + (c.definition ? " — " + c.definition : ""))}"><span class="dot"></span><span class="nm">${esc(c.name)}</span>${extra}</span>`;
@@ -187,7 +193,7 @@
 
   /* ---------------- 1. code frequencies ---------------- */
   function viewFreq() {
-    setHead("Code frequencies", `How widespread each code is among the <b>${M.coded.length}</b> coded videos (${esc(coderLabel(M.coder))}). The bar is the share of videos where the code appears at least once; a parent code includes its sub-codes. Click a row to read the segments.`);
+    setHead("Code frequencies", `How widespread each code is among the <b>${M.coded.length}</b> coded videos (${esc(coderLabel(M.coder))}). The bar is the share of videos where the code appears at least once; ${M.roll ? "a parent code includes its sub-codes" : "each code counts only where it was picked itself (sub-code roll-up is off in Settings)"}. Click a row to read the segments.`);
     $a("#anCtrl").innerHTML = seg2("freqSort", [["tree", "Codebook order"], ["freq", "Most widespread first"]], "Order");
     bindCtrl();
     if (!M.coded.length) return noCoded();
@@ -203,7 +209,7 @@
     box.onclick = e => { const el = e.target.closest("[data-i]"); if (!el) return; const r = rows[+el.dataset.i]; segments(r.c.path, esc(coderLabel(M.coder)), notesWith(r.c.id)); };
     box.onmouseover = e => { const el = e.target.closest("[data-i]"); box.querySelectorAll(".hov").forEach(x => x.classList.remove("hov")); if (el) box.querySelectorAll(`[data-i="${el.dataset.i}"]`).forEach(x => x.classList.add("hov")); };
     bindTips(box, el => { const r = rows[+el.dataset.tip]; return `<b>${esc(r.c.path)}</b><br>${r.videos} of ${N} coded videos (${pct(r.videos / N)})<br>${r.notes} notes${r.c.definition ? `<br><span class="m">${esc(r.c.definition)}</span>` : ""}`; });
-    foot(`Counts include sub-codes. ${M.coded.length} videos, ${M.notes.length} notes.`,
+    foot(`${rollNote()} ${M.coded.length} videos, ${M.notes.length} notes.`,
       { name: "code_frequencies.csv", head: ["code", "level", "videos_with_code", "share_of_coded_videos", "notes_with_code"], rows: rows.map(r => [r.c.path, r.c.depth + 1, r.videos, (r.videos / N).toFixed(3), r.notes]) });
   }
 
@@ -253,7 +259,7 @@
     bindTips(tb, td => { const c = M.visible[+td.dataset.r], col = cols[+td.dataset.c], x = grid[+td.dataset.r][+td.dataset.c];
       const nv = new Set(x.ns.map(n => n.video)).size;
       return `<b>${esc(c.path)}</b><br>${esc(gname)}: ${esc(col.name)}<br>${nv} of ${col.vids.size} videos &middot; ${x.ns.length} of ${col.notes.length} notes${thin(col) ? `<br><span class="m">Fewer than 5 videos: read with caution</span>` : ""}`; });
-    foot(`<span class="an-legend">0 <span class="ramp" style="background:${rampCss()}"></span> ${fmtV(max)}</span> Faded columns have fewer than 5 videos. Counts include sub-codes.`,
+    foot(`<span class="an-legend">0 <span class="ramp" style="background:${rampCss()}"></span> ${fmtV(max)}</span> Faded columns have fewer than 5 videos. ${rollNote()}`,
       { name: `codes_by_${gname.toLowerCase().replace(/\W+/g, "_")}.csv`, head: ["code", ...cols.map(c => `${c.name} (n=${c.vids.size})`)],
         rows: M.visible.map((c, i) => [c.path, ...grid[i].map(x => x.v == null ? "" : (+x.v).toFixed(3))]) });
   }
@@ -263,8 +269,14 @@
     const codes = M.visible, unit = A.o.unit;
     const units = unit === "note" ? M.notes.map(n => ({ key: n.id, set: M.eff(n), notes: [n] }))
       : M.coded.map(v => { const ns = M.notes.filter(n => n.video === v.key), s = new Set(); ns.forEach(n => M.eff(n).forEach(x => s.add(x))); return { key: v.key, set: s, notes: ns }; });
-    const freq = codes.map(c => units.filter(u => u.set.has(c.id)).length);
-    const both = codes.map((a, i) => codes.map((b, j) => (i === j || M.related(a.id, b.id)) ? null : units.filter(u => u.set.has(a.id) && u.set.has(b.id))));
+    // one pass over the units: each adds itself to every pair of codes it contains (fast with many codes and notes)
+    const idx = new Map(codes.map((c, i) => [c.id, i])), freq = codes.map(() => 0);
+    const both = codes.map((a, i) => codes.map((b, j) => (i === j || M.related(a.id, b.id)) ? null : []));
+    units.forEach(u => {
+      const here = []; u.set.forEach(id => { const i = idx.get(id); if (i !== undefined) here.push(i); });
+      here.forEach(i => { freq[i]++; });
+      for (let x = 0; x < here.length; x++) for (let y = 0; y < here.length; y++) { const cell = both[here[x]][here[y]]; if (x !== y && cell) cell.push(u); }
+    });
     const value = (i, j) => { const u = both[i][j]; if (!u) return null; const k = u.length;
       return A.o.norm === "jaccard" ? (freq[i] + freq[j] - k ? k / (freq[i] + freq[j] - k) : 0) : k; };
     return { codes, units, freq, both, value };
@@ -281,7 +293,7 @@
     bindCtrl();
   }
   function viewCooc() {
-    setHead("Code co-occurrence", `How often two codes are applied together, in the same note (the same moment) or anywhere in the same video. <b>Jaccard</b> divides by how often either code appears, so common codes don't dominate. A code and its own sub-codes always overlap, so those cells are hatched. Click a cell to read the segments.`);
+    setHead("Code co-occurrence", `How often two codes are applied together, in the same note (the same moment) or anywhere in the same video. <b>Jaccard</b> divides by how often either code appears, so common codes don't dominate. ${M.roll ? "A code and its own sub-codes always overlap, so those cells are hatched." : "Sub-codes don't count toward their parents (Settings), so a parent and its sub-codes are compared like any other pair."} Click a cell to read the segments.`);
     coocCtrls();
     if (!M.coded.length) return noCoded();
     const m = coocModel(), n = m.codes.length;
@@ -413,7 +425,7 @@
       ${rows.map((r, i) => { const md = median(r.ns.map(n => n.t / M.vByKey[n.video].duration)); return `<line class="med" x1="${x(md)}" x2="${x(md)}" y1="${top + i * rowH + 3}" y2="${top + i * rowH + rowH - 3}"><title>median ${pct(md)}</title></line>`; }).join("")}</svg>`;
     wirePts(pts, p => `<b>${esc(p.c.path)}</b> at ${pct(p.p)} of the video<br>${esc((M.vByKey[p.n.video].title || "").slice(0, 70))} &middot; ${fmtT(p.n.t)}<br><span class="m">${esc((p.n.text || "").slice(0, 140))}</span>`);
     const missing = M.notes.length - withDur.length;
-    foot(`Position = note time ÷ video length.${missing ? ` ${missing} notes from videos with unknown length are left out.` : ""} Counts include sub-codes.`,
+    foot(`Position = note time ÷ video length.${missing ? ` ${missing} notes from videos with unknown length are left out.` : ""} ${rollNote()}`,
       { name: "codeline_positions.csv", head: ["code", "video", "time_sec", "position_0_to_1", "coder"], rows: pts.map(p => [p.c.path, p.n.video, p.n.t, p.p.toFixed(3), p.n.coder]) });
   }
   function wirePts(pts, html) {
@@ -429,7 +441,7 @@
   }
   function viewIrr() {
     const d = A.data, coders = M.coders;
-    setHead("Intercoder reliability", `Do two coders, working independently, apply the codebook the same way? For each code, did both coders use it in a video (or both not)? Reported as percent agreement and <b>Cohen's kappa</b>, which corrects for chance (Landis &amp; Koch: above .60 substantial, above .80 almost perfect). Click a code to compare the two coders' segments.`);
+    setHead("Video-level agreement", `Do two coders apply the codebook the same way? For each code: did both coders use it somewhere in a video, or both not? This is <b>video-level</b> agreement, not agreement on <i>which moments</i> were coded. Reported as percent agreement and <b>Cohen's kappa</b> (corrects for chance agreement), with an approximate 95% interval. Treat it as an exploratory check, not a quality verdict. Click a code to compare the two coders' segments.`);
     if (coders.length < 2) { $a("#anChart").innerHTML = `<p class="an-empty">Only one coder so far. Have a second person code some of the same videos (each with their own name under "Coding as"), then come back.</p>`; return; }
     if (!coders.includes(A.o.irrA)) A.o.irrA = coders[0];
     if (!coders.includes(A.o.irrB) || A.o.irrB === A.o.irrA) A.o.irrB = coders.find(c => c !== A.o.irrA);
@@ -445,9 +457,10 @@
     const rows = M.visible.map(c => { const sa = has(nA, c.id), sb = has(nB, c.id); let a = 0, b = 0, cc = 0, dd = 0;
       shared.forEach(v => { const x = sa.has(v.key), y = sb.has(v.key); if (x && y) a++; else if (x) b++; else if (y) cc++; else dd++; });
       const n = shared.length, po = (a + dd) / n, pe = ((a + b) * (a + cc) + (cc + dd) * (b + dd)) / (n * n), k = pe === 1 ? null : (po - pe) / (1 - pe);
-      return { c, a, b, cc, dd, po, k }; });
-    const defined = rows.filter(r => r.k != null), meanK = defined.length ? defined.reduce((s, r) => s + r.k, 0) / defined.length : null;
-    const meanPo = rows.reduce((s, r) => s + r.po, 0) / rows.length;
+      // approximate standard error (Cohen 1960): with few videos the interval is wide, which is the point of showing it
+      const se = k == null ? null : Math.sqrt(po * (1 - po) / (n * (1 - pe) * (1 - pe)));
+      return { c, a, b, cc, dd, po, k, used: (a + b + cc) / n, lo: k == null ? null : Math.max(-1, k - 1.96 * se), hi: k == null ? null : Math.min(1, k + 1.96 * se) }; });
+    const defined = rows.filter(r => r.k != null), good = defined.filter(r => r.k >= .6).length, flat = rows.length - defined.length;
     // video properties: exact agreement (and mean difference for numbers)
     const propsOf = (v, coder) => v.props_by === coder ? v.props : (v.other_props || {})[coder] || null;
     const prow = d.properties.map(p => { let n = 0, same = 0, diff = 0;
@@ -456,24 +469,25 @@
       return { p, n, same, diff: p.type === "number" && n ? diff / n : null }; }).filter(r => r.n);
     const kx = k => 8 + 186 * (Math.max(-0.2, Math.min(1, k)) + 0.2) / 1.2;           // kappa scale -0.2..1, leaving room for the label
     const zero = kx(0);
-    $a("#anChart").innerHTML = `<div class="an-tiles">
+    const fewWarn = shared.length < 20 ? `<div class="an-warn">Only <b>${shared.length}</b> video${shared.length === 1 ? "" : "s"} were coded by both. With so few, kappa can swing a lot from one video to the next (see the wide intervals), and codes that are very common or very rare get extreme values. Double-code more videos (20+ is a common minimum) before reporting these numbers.</div>` : "";
+    $a("#anChart").innerHTML = fewWarn + `<div class="an-tiles">
         <div class="an-tile"><b>${shared.length}</b><span>videos coded by both</span></div>
-        <div class="an-tile"><b>${num(meanK, 2)}</b><span>mean kappa over ${defined.length} codes (${kappaLabel(meanK)})</span></div>
-        <div class="an-tile"><b>${pct(meanPo)}</b><span>mean percent agreement</span></div>
+        <div class="an-tile"><b>${good} of ${defined.length}</b><span>codes with kappa .60 or higher</span></div>
+        <div class="an-tile"><b>${flat}</b><span>codes with no variation (kappa can't be computed)</span></div>
         <div class="an-tile"><b>${num(nA.length / shared.length, 1)} / ${num(nB.length / shared.length, 1)}</b><span>notes per video: ${esc(cA)} / ${esc(cB)}</span></div></div>
-      <table class="an-irr" style="margin-top:14px"><thead><tr><th>Code</th><th title="Videos where both coders used it">Both</th><th>Only ${esc(cA)}</th><th>Only ${esc(cB)}</th><th title="Videos where neither used it">Neither</th><th>Agreement</th><th style="text-align:left">Cohen's kappa</th><th></th></tr></thead><tbody>
-      ${rows.map((r, i) => `<tr class="row" data-i="${i}"><td>${codeLabel(r.c)}</td><td>${r.a}</td><td>${r.b}</td><td>${r.cc}</td><td>${r.dd}</td><td>${pct(r.po)}</td>
+      <table class="an-irr" style="margin-top:14px"><thead><tr><th>Code</th><th title="Videos where both coders used it">Both</th><th>Only ${esc(cA)}</th><th>Only ${esc(cB)}</th><th title="Videos where neither used it">Neither</th><th title="Share of shared videos where at least one coder used the code">Used in</th><th>Agreement</th><th style="text-align:left">Cohen's kappa <span style="font-weight:400">(line = 95% interval)</span></th><th style="text-align:left" title="Landis &amp; Koch (1977) labels: a rough convention, not a standard">Rough band</th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr class="row" data-i="${i}"><td>${codeLabel(r.c)}</td><td>${r.a}</td><td>${r.b}</td><td>${r.cc}</td><td>${r.dd}</td><td>${pct(r.used)}</td><td>${pct(r.po)}</td>
         <td class="kbar"><svg width="230" height="18"><line class="gl" x1="${kx(.6)}" x2="${kx(.6)}" y1="0" y2="18" stroke-dasharray="2 2"/><line class="gl" x1="${kx(.8)}" x2="${kx(.8)}" y1="0" y2="18" stroke-dasharray="2 2"/><line x1="${zero}" x2="${zero}" y1="0" y2="18" stroke="var(--muted)"/>
-          ${r.k == null ? "" : `<rect x="${Math.min(zero, kx(r.k))}" y="4" width="${Math.max(2, Math.abs(kx(r.k) - zero))}" height="10" rx="2" fill="var(--s1)"/>`}<text x="${r.k == null ? zero + 6 : Math.max(kx(r.k), zero) + 5}" y="13" class="mut" style="font-size:11px">${r.k == null ? "–" : num(r.k, 2)}</text></svg></td>
+          ${r.k == null ? "" : `<rect x="${Math.min(zero, kx(r.k))}" y="4" width="${Math.max(2, Math.abs(kx(r.k) - zero))}" height="10" rx="2" fill="var(--s1)"/><line x1="${kx(r.lo)}" x2="${kx(r.hi)}" y1="9" y2="9" stroke="var(--ink)" stroke-width="1.5"/><line x1="${kx(r.lo)}" x2="${kx(r.lo)}" y1="5" y2="13" stroke="var(--ink)" stroke-width="1.5"/><line x1="${kx(r.hi)}" x2="${kx(r.hi)}" y1="5" y2="13" stroke="var(--ink)" stroke-width="1.5"/>`}<title>${r.k == null ? "no variation" : `kappa ${num(r.k, 2)}, approx. 95% interval ${num(r.lo, 2)} to ${num(r.hi, 2)}`}</title><text x="${r.k == null ? zero + 6 : Math.max(kx(r.k), zero) + 5}" y="13" class="mut" style="font-size:11px">${r.k == null ? "–" : num(r.k, 2)}</text></svg></td>
         <td class="kl">${kappaLabel(r.k)}</td></tr>`).join("")}</tbody></table>
-      <p style="color:var(--muted);font-size:12px;margin:6px 0 0">Dashed lines mark .60 and .80. "No variation": both coders used the code in every shared video, or in none, so kappa can't be computed.</p>
+      <p style="color:var(--muted);font-size:12px;margin:6px 0 0">Dashed lines mark .60 and .80. "No variation": both coders used the code in every shared video, or in none, so kappa can't be computed. Bands are Landis &amp; Koch's (1977) rough labels, not a standard. Intervals are approximate.</p>
       ${prow.length ? `<h3 style="font-size:14px;margin:18px 0 6px">Video properties</h3><table class="an-irr"><thead><tr><th>Property</th><th>Videos compared</th><th>Exact agreement</th><th>Mean difference</th></tr></thead><tbody>
         ${prow.map(r => `<tr><td>${esc(r.p.name)}</td><td>${r.n}</td><td>${r.same} of ${r.n} (${pct(r.same / r.n)})</td><td>${r.diff == null ? "–" : num(r.diff, 2) + " points"}</td></tr>`).join("")}</tbody></table>` : ""}`;
     $a(".an-irr").onclick = e => { const tr = e.target.closest("tr.row"); if (!tr) return; const r = rows[+tr.dataset.i];
       segments(r.c.path, `${esc(cA)} vs ${esc(cB)} in ${shared.length} shared videos`, [...nA, ...nB].filter(n => M.eff(n).has(r.c.id))); };
-    foot(`Agreement is judged per video (did each coder use the code anywhere in it?), because coders mark different moments; moment-level agreement would need matching time windows.`,
-      { name: `reliability_${cA}_vs_${cB}.csv`.replace(/\s+/g, "_"), head: ["code", "both", "only_" + cA, "only_" + cB, "neither", "percent_agreement", "cohens_kappa", "interpretation"],
-        rows: rows.map(r => [r.c.path, r.a, r.b, r.cc, r.dd, r.po.toFixed(3), r.k == null ? "" : r.k.toFixed(3), kappaLabel(r.k)]) });
+    foot(`Video-level: did each coder use the code anywhere in the video? Notes are moments, not time spans, so agreement on <i>which moments</i> isn't measured. Nested codes are related, so don't average their kappas into one score. ${rollNote()}`,
+      { name: `video_level_agreement_${cA}_vs_${cB}.csv`.replace(/\s+/g, "_"), head: ["code", "both", "only_" + cA, "only_" + cB, "neither", "shared_videos", "used_in_share", "percent_agreement", "cohens_kappa", "kappa_95ci_low", "kappa_95ci_high", "landis_koch_band"],
+        rows: rows.map(r => [r.c.path, r.a, r.b, r.cc, r.dd, shared.length, r.used.toFixed(3), r.po.toFixed(3), r.k == null ? "" : r.k.toFixed(3), r.lo == null ? "" : r.lo.toFixed(3), r.hi == null ? "" : r.hi.toFixed(3), kappaLabel(r.k)]) });
   }
 
 
@@ -499,7 +513,8 @@
     return M.notes.filter(n => n.video === key).map(noteText).join(" ");
   }
   function countTerms(keys, src) { const c = new Map(); let n = 0; keys.forEach(k => termsOf(docOf(k, src)).forEach(w => { c.set(w, (c.get(w) || 0) + 1); n++; })); return { c, n }; }
-  // Weighted log-odds with an informative Dirichlet prior (Monroe, Colaresi & Quinn 2008): z > 1.96 is roughly p < .05
+  // Weighted log-odds with an informative Dirichlet prior (Monroe, Colaresi & Quinn 2008). The z-score ranks words;
+  // it isn't corrected for testing many words at once, so the UI presents results as leads, not significance tests.
   function logOdds(A1, B1) {
     const prior = new Map(); A1.c.forEach((v, w) => prior.set(w, v)); B1.c.forEach((v, w) => prior.set(w, (prior.get(w) || 0) + v));
     const a0 = A1.n + B1.n, out = [];
@@ -540,7 +555,7 @@
     const names = Object.keys(counts).filter(x => x !== "null").sort((a, b) => counts[b] - counts[a]);
     if (!names.includes(A.o.wA)) A.o.wA = names[0] || "";
     if (A.o.wB !== "*" && (!names.includes(A.o.wB) || A.o.wB === A.o.wA)) A.o.wB = "*";
-    setHead("Distinctive words", `Which words and phrases set one group's ${A.o.src === "transcripts" ? "transcripts" : A.o.src === "comments" ? "comments" : "notes"} apart from another's? <b>Log-odds</b> (weighted, with an informative prior; Monroe, Colaresi &amp; Quinn 2008) is the standard for comparing two groups and doesn't over-reward rare words; bars past the dashed line (z &gt; 1.96) are unlikely to be chance. <b>TF-IDF</b> ranks words that are common in a group's videos but rare across the rest. Click a word to see it in context.`);
+    setHead("Distinctive words", `Which words and phrases set one group's ${A.o.src === "transcripts" ? "transcripts" : A.o.src === "comments" ? "comments" : "notes"} apart from another's? <b>Log-odds</b> (weighted, with an informative prior; Monroe, Colaresi &amp; Quinn 2008) is the standard for comparing two groups and doesn't over-reward rare words; the dashed line is z = 1.96, which would be p &lt; .05 for one word tested alone; with hundreds of words compared at once, some cross it by chance, and words within a video aren't independent, so treat these as leads to read, not evidence of a group difference. <b>TF-IDF</b> ranks words that are common in a group's videos but rare across the rest. Click a word to see it in context.`);
     $a("#anCtrl").innerHTML = seg2("src", SRC, "Text") +
       `<label>Compare by<select data-o="wGroup">${gs.map(g => `<option value="${g[0]}" ${g[0] === A.o.wGroup ? "selected" : ""}>${esc(g[1])}</option>`).join("")}</select></label>
        <label>Group<select data-o="wA">${names.map(x => `<option ${x === A.o.wA ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
@@ -647,9 +662,9 @@
     const box = $a(".an-words");
     box.onclick = e => { const b = e.target.closest("[data-w]"); if (b) { A.o.src = "transcripts"; toKwic(b.dataset.w, null); } };
     bindTips(box, el => { const r = top.find(x => x.w === el.dataset.tip); return `<b>${esc(r.w)}</b><br>${r.ya} times near "${esc(code.name)}" moments &middot; ${r.yb} elsewhere<br><span class="m">log-odds z = ${num(r.z, 2)} &middot; click to find every use</span>`; });
-    foot(`Numbers: times near coded moments &middot; elsewhere. A moment's text is the transcript from 1 s before the note to ${W} s after. Counts include sub-codes. With few moments, treat these words as leads to read, not findings.`,
+    foot(`Numbers: times near coded moments &middot; elsewhere. A moment's text is the transcript from 1 s before the note to ${W} s after. ${rollNote()} With few moments, treat these words as leads to read, not findings.`,
       { name: `words_by_code_${code.name.replace(/\W+/g, "_")}.csv`, head: ["term", "near_code", "elsewhere", "log_odds_z"], rows: lo.sort((a, b) => b.z - a.z).map(r => [r.w, r.ya, r.yb, r.z.toFixed(3)]) });
   }
 
-  window.Analyze = { open, render };
+  window.Analyze = { open, render, _debug: () => ({ A, M }) };   // _debug: read-only access for checks and tests
 })();

@@ -18,6 +18,16 @@ New to it? A short guided tour opens the first time (spotlight + arrows, about a
 Replay it anytime with the ? button at the top right. (To show it again as if new, open the app with ?tour=1
 added to its address, e.g. http://127.0.0.1:8766/?tour=1)
 
+Projects
+  The menu at the top left switches projects. Each project has its own videos and its own coding, so separate studies
+  don't mix. "+ New project..." makes an empty one (it starts with your current settings and the starter codebook).
+  The main project is the library/ and coding_data/ folders here; other projects live in projects/<name>/.
+
+Test data
+  tools/make_stress_corpus.py builds a large SYNTHETIC project ("Stress test (synthetic)": 400 placeholder videos,
+  ~135 codes, ~5,000 notes, three coders) for trying the app at scale. Run:  .venv/bin/python tools/make_stress_corpus.py
+  Its patterns are planted on purpose (see the top of the script), so nothing in it is a finding.
+
 Collect tab
   Pick TikTok or YouTube, paste links (or, for YouTube, type search keywords), press Start collecting.
   TikTok links that work: a video, a profile (https://www.tiktok.com/@name), a hashtag page, a collection,
@@ -75,6 +85,8 @@ that off in Settings). The Download button in the app gets any of them, or all t
 Column names: codes are named by their full path ('Polarizing rhetoric > Us vs. them'), which Excel and pandas
 handle fine. For R or Stata, Settings > Spreadsheet column names switches to short safe names
 (polarizing_us_vs_them); codebook.csv's short_name column always maps each short name to its full path.
+Text that starts with = + - or @ gets a leading apostrophe (') in the CSVs, so Excel or Sheets show it as text instead
+of running it as a formula. If the spreadsheets can't be updated (e.g. a CSV is open in Excel), a red notice says so.
 
 Safety: it only listens on your own computer, needs a random per-launch key, refuses requests from other
 websites, only accepts tiktok.com and youtube.com links, and runs no logins of its own.

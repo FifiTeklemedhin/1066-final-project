@@ -74,7 +74,8 @@ def extract_tags(text: str):
     )
 
 
-def ensure_csv(path=CSV_PATH, fields=CSV_FIELDS):
+def ensure_csv(path=None, fields=CSV_FIELDS):
+    path = path or CSV_PATH          # looked up at call time, so it follows set_home()
     if not path.exists():
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             csv.DictWriter(f, fieldnames=fields).writeheader()
@@ -511,6 +512,21 @@ def worker_loop():
 
 # ---------------------------------------------------------------- used by Coding Desk
 _worker_started = False
+
+
+def set_home(library: Path):
+    """Save into another project's library (Coding Desk projects). Only called when no job is running."""
+    global ROOT, OUT, CSV_PATH, COMMENTS_CSV, COMMENTS_LOG
+    ROOT = Path(library) / "tiktok"
+    OUT = ROOT
+    CSV_PATH = ROOT / "metadata.csv"
+    COMMENTS_CSV = ROOT / "comments.csv"
+    COMMENTS_LOG = ROOT / "comments_done.txt"
+
+
+def busy() -> bool:
+    with lock:
+        return any(j["status"] in ("queued", "running") for j in jobs.values())
 
 
 def available() -> bool:

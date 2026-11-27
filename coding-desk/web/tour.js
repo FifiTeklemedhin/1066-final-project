@@ -7,10 +7,10 @@
   "use strict";
   const STEPS = [
     { title: "Welcome to Coding Desk", text: "Collect videos, code them, see patterns.<br>A one-minute tour.", center: true },
-    { el: "#modeCollect", title: "1 · Collect", text: "Get videos from TikTok or YouTube.", click: true, act: "Click Collect" },
+    { el: "#modeCollect", title: "1 · Collect", text: () => canCollect() ? "Get videos from TikTok or YouTube." : "Get videos from TikTok or YouTube.<br><b>Not set up yet</b> on this computer: the Collect tab says how. Coding works anyway.", click: true, act: "Click Collect" },
     { el: "#collect .tabs", title: "Pick a platform", text: "TikTok or YouTube.", before: () => setMode("collect") },
     { el: () => document.querySelector('#collect [data-form]:not([hidden]) textarea'), title: "Paste links", text: "One per line: videos, profiles, playlists.", before: () => setMode("collect") },
-    { el: "#cGo", title: "Press Start", text: "Videos save to your computer.", before: () => setMode("collect"), pos: "top" },
+    { el: "#cGo", title: "Press Start", text: () => canCollect() ? "Videos save to your computer." : "Videos save to your computer.<br>(Greyed out until collecting is set up.)", before: () => setMode("collect"), pos: "top" },
     { el: "#modeCode", title: "2 · Code", text: "Watch and take notes.", click: true, act: "Click Code" },
     { el: "#lib", title: "Pick a video", text: "Your collected videos.", click: ".vid", act: "Click any video", before: () => setMode("code"), pos: "right" },
     { el: "#stage .screen", title: "Play it", text: "<kbd>Space</kbd> plays and pauses.", before: () => setMode("code"), pos: "right" },
@@ -25,6 +25,8 @@
     { el: "#btnTour", title: "That's it!", text: "Replay the tour anytime.", last: true },
   ];
   const DONE_KEY = "cd_tour_done";
+  // is the downloader installed? (the Collect tab is disabled without it; coding still works)
+  const canCollect = () => { try { return Object.values(((S.info || {}).collect || {}).platforms || {}).some(Boolean); } catch (e) { return true; } };
   let i = -1, dir = 1, cur = null, block, ring, tip, busy = false;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const find = st => (typeof st.el === "function" ? st.el() : document.querySelector(st.el));
@@ -80,7 +82,7 @@
     const btns = st.center ? `<button type="button" class="skip" data-a="skip">Not now</button><button type="button" class="pri" data-a="next">Start tour</button>`
       : st.last ? `<button type="button" data-a="back">Back</button><button type="button" class="pri" data-a="done">Done</button>`
       : `<button type="button" class="skip" data-a="skip">Skip tour</button>${k > 1 ? `<button type="button" data-a="back">Back</button>` : ""}<button type="button" class="${st.click ? "" : "pri"}" data-a="next">Next</button>`;
-    tip.innerHTML = `${st.center ? `<div class="big">\u{1F3AC}</div>` : ""}<div class="tt">${st.title}</div><p class="tx">${st.text}</p>${st.act ? `<p class="do">${st.act}</p>` : ""}
+    tip.innerHTML = `${st.center ? `<div class="big">\u{1F3AC}</div>` : ""}<div class="tt">${st.title}</div><p class="tx">${typeof st.text === "function" ? st.text() : st.text}</p>${st.act ? `<p class="do">${st.act}</p>` : ""}
       <div class="bar"><span class="dots" aria-label="Step ${k} of ${real}">${dots}</span>${btns}</div>${st.center ? "" : `<div class="tour-arrow"></div>`}`;
     const pri = tip.querySelector(".pri"); if (pri) setTimeout(() => pri.focus({ preventScroll: true }), 50);
   }

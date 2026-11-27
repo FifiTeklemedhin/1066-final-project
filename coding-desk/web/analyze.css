@@ -159,3 +159,6 @@
 .an-kwic tr.go { cursor: pointer; }
 .an-kwic tr.go:hover td { background: var(--sunk); }
 @media (max-width: 900px) { .an-words { grid-template-columns: 1fr; } .an-kwic td.src { width: auto; } }
+
+.an-warn { margin-bottom: 12px; border: 1px solid color-mix(in srgb, var(--prog, #9a6200) 55%, transparent); background: color-mix(in srgb, var(--prog, #9a6200) 9%, transparent);
+           color: var(--ink); border-radius: 9px; padding: 10px 14px; font-size: 13px; }

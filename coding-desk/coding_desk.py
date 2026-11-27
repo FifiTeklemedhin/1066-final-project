@@ -30,7 +30,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 try:                                    # the Collect tab: TikTok and YouTube downloaders (need yt-dlp, see requirements.txt)
     from collectors import tiktok as _tiktok, youtube as _youtube
@@ -50,6 +50,11 @@ VIDEOS_FILE = DATA_DIR / "videos.csv"
 OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")   # names used by earlier versions
 LIBRARY_DIR = ROOT / "library"   # the Collect tab saves here: library/tiktok/..., library/youtube/...
 PLATFORM_DIRS = ("tiktok", "youtube")
+# Projects: each has its own coding data and its own video library. The main project is the folders above (so data from
+# before projects existed stays where it was); others live in projects/<id>/. APP_SETTINGS remembers which one is open.
+PROJECTS_DIR = ROOT / "projects"
+APP_SETTINGS = ROOT / "app_settings.json"
+PROJECT = "main"
 TOKEN = secrets.token_urlsafe(24)
 VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
 COL_TYPES = ("bool", "text", "number", "choice")
@@ -121,6 +126,7 @@ DEFAULT_COLUMNS = [
 
 lock = threading.RLock()
 state = {}
+EXPORT_PROBLEM = ""            # set when the CSVs in coding_data couldn't be updated; shown in the app
 
 
 # ------------------------------------------------------------------ codes: a tree of yes/no columns
@@ -178,7 +184,7 @@ def applied_codes(vals: dict, by_id: dict, anc: dict, rollup: bool):
 # ------------------------------------------------------------------ storage
 def load_state():
     global state
-    DATA_DIR.mkdir(exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     data = {}
     if DATA_FILE.exists():
         try:
@@ -201,12 +207,46 @@ def load_state():
 
 def save_state():
     with lock:
-        DATA_DIR.mkdir(exist_ok=True)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         tmp = DATA_FILE.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if DATA_FILE.exists():
             shutil.copy2(DATA_FILE, DATA_FILE.with_suffix(".json.bak"))
         os.replace(tmp, DATA_FILE)
+    schedule_exports()
+
+
+_export_timer = None
+
+
+def schedule_exports(delay: float = 0.8):
+    """Rebuild the spreadsheets shortly after a save, in the background: the coding itself is already safe in the JSON,
+    and a burst of saves (coding fast) becomes one rebuild instead of one per note."""
+    global _export_timer
+    with lock:
+        if _export_timer:
+            _export_timer.cancel()
+        _export_timer = threading.Timer(delay, write_exports)
+        _export_timer.daemon = True
+        _export_timer.start()
+
+
+def flush_exports():
+    """Write any pending spreadsheet rebuild now (on quit)."""
+    global _export_timer
+    t = _export_timer
+    if t and t.is_alive():
+        t.cancel()
+        write_exports()
+
+
+def write_exports():
+    with lock:
+        # The spreadsheets are rebuilt from the JSON. If that fails, the coding is still safe in the JSON, but the CSVs
+        # are stale: say so in the app (and the terminal) instead of failing quietly.
+        global EXPORT_PROBLEM, _export_timer
+        _export_timer = None
+        problem = ""
         try:
             NOTES_FILE.write_bytes(build_export())
             CODEBOOK_FILE.write_bytes(build_codebook())
@@ -216,8 +256,18 @@ def save_state():
             vids = build_videos_export(max_videos=3000)       # skipped automatically for very large libraries
             if vids is not None:
                 VIDEOS_FILE.write_bytes(vids)
-        except Exception:
-            pass
+            else:
+                problem = ("videos.csv is no longer updated automatically (over 3,000 videos). Use Download > Videos (CSV) "
+                           "to get a current copy.")
+        except PermissionError as e:
+            problem = (f"Couldn't update the spreadsheets in coding_data ({Path(e.filename or '').name or 'a file'} is locked; "
+                       "is it open in Excel?). Your coding itself is saved. Close the file, then make any change to update them.")
+        except Exception as e:
+            problem = (f"Couldn't update the spreadsheets in coding_data ({type(e).__name__}: {str(e)[:160]}). "
+                       "Your coding itself is saved; use the Download menu for current copies.")
+        if problem and problem != EXPORT_PROBLEM:
+            print("WARNING:", problem)
+        EXPORT_PROBLEM = problem
 
 
 # ------------------------------------------------------------------ library
@@ -475,6 +525,39 @@ def captions_for(p: Path) -> list:
 
 
 # ------------------------------------------------------------------ export
+# ------------------------------------------------------------------ spreadsheet safety
+_FORMULA_START = re.compile(r"^[=+\-@\t\r]")
+_PLAIN_NUMBER = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
+
+
+def sheet_safe(v):
+    """Text starting with = + - @ can run as a formula when a CSV is opened in Excel or Sheets (collected comments and
+    notes are untrusted). Prefix such text with an apostrophe so it shows as text; plain numbers like -0.5 are left alone."""
+    if isinstance(v, str) and v and _FORMULA_START.match(v) and not _PLAIN_NUMBER.match(v.strip()):
+        return "'" + v
+    return v
+
+
+class SafeCSV:
+    """csv.writer that neutralizes formula-like text in every cell."""
+    def __init__(self, buf):
+        self.w = csv.writer(buf)
+
+    def writerow(self, row):
+        self.w.writerow([sheet_safe(x) for x in row])
+
+
+def sheet_safe_csv(data: bytes) -> bytes:
+    """Re-write a CSV file's bytes with formula-like text neutralized (for the collectors' raw spreadsheets)."""
+    import io
+    text = data.decode("utf-8-sig", errors="replace")
+    buf = io.StringIO()
+    w = SafeCSV(buf)
+    for row in csv.reader(io.StringIO(text)):
+        w.writerow(row)
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
 def bool_strings(settings):
     e = settings.get("empty_bool", "0")
     return {"0": ("1", "0"), "FALSE": ("TRUE", "FALSE"), "no": ("yes", "no"), "blank": ("1", "")}.get(e, ("1", "0"))
@@ -588,7 +671,7 @@ def build_export() -> bytes:
     sel = [k for k in META_KEYS if k in set(s.get("metadata_fields", []))] if flat else []
     pheads = prop_headers(props, "video_") if flat else []
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCSV(buf)
     by_id, paths, anc = code_tables(cols)
     rollup = bool(s.get("rollup_codes", True))
     head = ["coder", "video_file", "video_folder"] + sel + pheads + ["timestamp", "timestamp_sec", "note", "codes"] \
@@ -652,7 +735,7 @@ def build_videos_export(max_videos=None):
             name, n = f"{base}_{n}", n + 1
         tagged.append(name)
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCSV(buf)
     w.writerow(["video_file", "video_folder", "coders"] + sel + prop_headers(props) + ["properties_by", "video_memo", "status", "notes_count"] + tagged)
     for key in keys:
         v = state["videos"].get(key, {})
@@ -679,7 +762,10 @@ coded_notes.csv  One row per coded moment (note): timestamp, note text and your 
 codebook.csv     What every column in your codes and video properties means.
 
 To combine them, join coded_notes.csv to videos.csv on the video_file column
-(VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas). Use video_file, not video_folder:
+(VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas).
+
+Text that starts with = + - or @ is saved with a leading apostrophe (') so spreadsheet programs show it as text
+instead of running it as a formula. Strip that apostrophe if you need the original text. Use video_file, not video_folder:
 a TikTok creator's videos share one folder.
 
 Column names: by default codes are named by their full path ('Humor > Dark humor'). Settings can switch to short
@@ -705,7 +791,7 @@ def build_zip() -> bytes:
 def build_codebook() -> bytes:
     import io
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCSV(buf)
     w.writerow(["column", "short_name", "type", "choices or range", "definition", "applies_to", "parent", "hotkey"])
     label = {"bool": "yes/no", "text": "text", "number": "number", "choice": "pick one"}
     by_id, paths, _ = code_tables(state["columns"])
@@ -888,10 +974,14 @@ INDEX_HTML = r'''<!doctype html>
 
   .app { display:grid; grid-template-rows:auto 1fr auto; height:100vh; }
   header { display:flex; gap:10px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
-  header h1 { font-size:17px; margin:0 10px 0 0; letter-spacing:-.01em; }
+  header h1 { font-size:17px; margin:0 10px 0 0; letter-spacing:-.01em; white-space:nowrap; }
+  header .who { white-space:nowrap; }
+  header { flex-wrap:wrap; row-gap:6px; }
   header .sp { flex:1; }
   header .who { color:var(--muted); font-size:13px; background:transparent; border-color:transparent; padding:5px 8px; }
   header .who:hover { border-color:var(--line); background:var(--sunk); }
+  header .proj select { width:auto; max-width:220px; padding:5px 8px; font-weight:600; background:var(--sunk); }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
   header .tourbtn { width:32px; height:32px; padding:0; border-radius:50%; font-weight:700; color:var(--chan); }
   header .who .edit { color:var(--chan); font-weight:600; margin-left:4px; }
   .grid { display:grid; grid-template-columns:260px minmax(330px,430px) minmax(380px,1fr); gap:12px; padding:12px; min-height:0; }
@@ -969,6 +1059,7 @@ INDEX_HTML = r'''<!doctype html>
   .vtab dt { color:var(--muted); } .vtab dd { margin:0; word-break:break-word; }
   footer { padding:6px 16px; color:var(--muted); font-size:12.5px; border-top:1px solid var(--line); background:var(--panel); display:flex; gap:14px; flex-wrap:wrap; }
   footer .sp { flex:1; }
+  footer .exportwarn { flex-basis:100%; color:var(--bad); font-weight:600; }
   #toast { position:fixed; bottom:44px; left:50%; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:8px 14px; border-radius:8px; opacity:0; pointer-events:none; transition:opacity .18s; }
   #toast.on { opacity:1; }
 
@@ -1087,6 +1178,7 @@ INDEX_HTML = r'''<!doctype html>
 <div class="app">
   <header>
     <h1>Coding Desk</h1>
+    <label class="proj" title="Each project has its own videos and coding"><span class="sr">Project</span><select id="projSel"></select></label>
     <div class="seg" role="tablist" aria-label="Mode"><button id="modeCollect" type="button" role="tab">Collect</button><button id="modeCode" type="button" role="tab" class="on">Code</button><button id="modeAnalyze" type="button" role="tab">Analyze</button></div>
     <button id="btnLib" class="codeonly" title="Show or hide the video list">Videos</button>
     <button id="btnPrev" class="codeonly" title="Previous video">&lsaquo;</button>
@@ -1249,6 +1341,7 @@ INDEX_HTML = r'''<!doctype html>
   </div>
 
   <footer>
+    <span id="exportWarn" class="exportwarn" role="alert" hidden></span>
     <span id="foot"></span><span class="sp"></span>
     <span class="codeonly"><kbd>N</kbd> new note &middot; <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> seek &middot; <kbd>Alt</kbd>+<kbd>1</kbd>&ndash;<kbd>9</kbd> hotkey codes &middot; <kbd>Alt</kbd>+<kbd>C</kbd> find a code</span>
   </footer>
@@ -1315,9 +1408,15 @@ const S = { settings:{}, columns:[], properties:[], library:[], info:{}, cur:nul
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? { headers:H } : { method:"POST", headers:H, body:JSON.stringify(body) });
+  const xp = r.headers.get("X-Export-Problem");
+  if (xp !== null) showExportProblem(decodeURIComponent(xp));
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || ("Request failed (" + r.status + ")"));
   return j;
+}
+function showExportProblem(msg) {          // the spreadsheets in coding_data couldn't be updated (the coding itself is saved)
+  const el = $("exportWarn"); if (!el) return;
+  el.hidden = !msg; el.textContent = msg ? "\u26a0 " + msg : "";
 }
 let toastTimer;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 2200); }
@@ -2102,8 +2201,29 @@ async function collectPoll() {
 }
 setInterval(collectPoll, 2000);
 
+/* ---------------- projects ---------------- */
+async function loadProjects() {
+  const r = await api("/api/projects");
+  $("projSel").innerHTML = r.projects.map(p => `<option value="${esc(p.id)}" ${p.id === r.current ? "selected" : ""}>${esc(p.name)}</option>`).join("")
+    + `<option value="__new">+ New project\u2026</option>`;
+  $("projSel").dataset.cur = r.current;
+}
+$("projSel").onchange = async e => {
+  const val = e.target.value, cur = e.target.dataset.cur;
+  try {
+    if (val === "__new") {
+      const name = prompt("Name the new project (it gets its own videos and coding):");
+      if (!name || !name.trim()) { e.target.value = cur; return; }
+      await api("/api/project", { create:name });
+    } else await api("/api/project", { open:val });
+    try { localStorage.removeItem("cd_last"); } catch (err) {}
+    location.reload();
+  } catch (err) { toast(err.message); e.target.value = cur; }
+};
+
 /* ---------------- start ---------------- */
 (async function boot() {
+  loadProjects().catch(() => {});
   const st = await api("/api/state"); S.settings = st.settings; S.columns = st.columns; S.properties = st.properties; S.info = st;
   renderComposer(); renderFoot(); renderNotes();
   await refreshLibrary();
@@ -2145,6 +2265,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Export-Problem", quote(EXPORT_PROBLEM))           # the page shows it (blank = all good)
         self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; media-src 'self'; connect-src 'self'; img-src 'self' data:")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -2221,7 +2342,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(col.jobs_view())
             if m[2] == "info":
                 return self._json(col.info())
-            return self._send(200, col.csv_bytes() if m[2] == "csv" else col.comments_bytes(), "text/csv; charset=utf-8")
+            raw = col.csv_bytes() if m[2] == "csv" else col.comments_bytes()
+            return self._send(200, sheet_safe_csv(raw), "text/csv; charset=utf-8")
         with lock:
             if u.path == "/api/state":
                 root = library_root()
@@ -2234,6 +2356,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"videos": scan_library()})
             if u.path == "/api/analysis":
                 return self._json(analysis_data())
+            if u.path == "/api/projects":
+                return self._json({"projects": list_projects(), "current": PROJECT})
             if u.path == "/api/text":
                 return self._json(text_data())
             if u.path == "/api/video":
@@ -2282,6 +2406,15 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 col.open_folder()
             return self._json({})
+        if path == "/api/project":                  # open or create a project
+            if any(c.busy() for c in COLLECTORS.values()):
+                return self._json({"error": "A collection is still running. Wait for it to finish (or stop it) before switching projects."}, 409)
+            try:
+                pid = create_project(str(body.get("create", ""))) if body.get("create") is not None else str(body.get("open", "main"))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            set_project(pid)
+            return self._json({"current": PROJECT, "projects": list_projects()})
         with lock:
             if path == "/api/notes":
                 key, op = str(body.get("v", "")), body.get("op")
@@ -2431,6 +2564,80 @@ WEB_FILES = {"analyze.js": "text/javascript; charset=utf-8", "analyze.css": "tex
              "tour.js": "text/javascript; charset=utf-8", "tour.css": "text/css; charset=utf-8"}
 
 
+# ------------------------------------------------------------------ projects
+def _app_settings() -> dict:
+    try:
+        return json.loads(APP_SETTINGS.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _project_folder(pid: str) -> Path:
+    return ROOT if pid == "main" else PROJECTS_DIR / pid
+
+
+def list_projects() -> list:
+    out = [{"id": "main", "name": _app_settings().get("main_name") or "Main project"}]
+    if PROJECTS_DIR.is_dir():
+        for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.name.lower()):
+            if d.is_dir() and not d.name.startswith(".") and re.fullmatch(r"[a-z0-9_]{1,40}", d.name):
+                try:
+                    name = json.loads((d / "project.json").read_text(encoding="utf-8")).get("name") or d.name
+                except Exception:
+                    name = d.name
+                out.append({"id": d.name, "name": str(name)[:80]})
+    return out
+
+
+def set_project(pid: str, remember: bool = True):
+    flush_exports()                                        # finish the old project's spreadsheets first
+    """Open a project: point the data files and the video library at its folders, and load its coding.
+    remember=False (CD_PROJECT=... at startup) opens it without making it the one that opens next time."""
+    global PROJECT, DATA_DIR, DATA_FILE, NOTES_FILE, CODEBOOK_FILE, VIDEOS_FILE, OLD_EXPORTS, LIBRARY_DIR, EXPORT_PROBLEM
+    if pid != "main" and not (PROJECTS_DIR / pid).is_dir():
+        pid = "main"
+    base = _project_folder(pid)
+    PROJECT = pid
+    DATA_DIR = base / "coding_data"
+    DATA_FILE, NOTES_FILE = DATA_DIR / "coding_data.json", DATA_DIR / "coded_notes.csv"
+    CODEBOOK_FILE, VIDEOS_FILE = DATA_DIR / "codebook.csv", DATA_DIR / "videos.csv"
+    OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")
+    LIBRARY_DIR = base / "library"
+    LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    EXPORT_PROBLEM = ""
+    with lock:
+        load_state()
+    for col in COLLECTORS.values():
+        col.set_home(LIBRARY_DIR)
+    if remember:
+        try:
+            a = _app_settings(); a["project"] = pid
+            APP_SETTINGS.write_text(json.dumps(a, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def create_project(name: str) -> str:
+    """A new, empty project. It starts with the current project's settings (your name, metadata, empty-value choices)
+    and the starter codebook."""
+    name = re.sub(r"\s+", " ", name).strip()[:80]
+    if not name:
+        raise ValueError("Give the project a name.")
+    base = safe_name(name, 32)
+    taken = {p["id"] for p in list_projects()}
+    pid, n = base, 2
+    while pid in taken or pid == "main":
+        pid, n = f"{base}_{n}", n + 1
+    d = PROJECTS_DIR / pid
+    (d / "coding_data").mkdir(parents=True, exist_ok=True)
+    (d / "library").mkdir(exist_ok=True)
+    (d / "project.json").write_text(json.dumps({"name": name}, indent=1), encoding="utf-8")
+    settings = dict(state["settings"]); settings["library_path"] = ""
+    (d / "coding_data" / "coding_data.json").write_text(json.dumps({"settings": settings, "columns": json.loads(json.dumps(DEFAULT_COLUMNS)),
+        "properties": json.loads(json.dumps(DEFAULT_PROPERTIES)), "videos": {}}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return pid
+
+
 def collect_status() -> dict:
     root = library_root()
     return {"platforms": {k: c.available() for k, c in COLLECTORS.items()}, "error": COLLECT_ERROR,
@@ -2438,14 +2645,15 @@ def collect_status() -> dict:
 
 
 def main():
-    load_state()
-    LIBRARY_DIR.mkdir(exist_ok=True)
+    forced = os.environ.get("CD_PROJECT")
+    set_project(forced or _app_settings().get("project") or "main", remember=not forced)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     url = f"http://{HOST}:{PORT}/"
     print(f"\nCoding Desk running at {url}")
     print(f"Videos from: {library_root()}")
     print(f"Your coding is saved in: {DATA_DIR}")
+    print(f"Project: {next((p['name'] for p in list_projects() if p['id'] == PROJECT), PROJECT)}")
     if not COLLECTORS:
         print("Collect tab unavailable:", COLLECT_ERROR)
     elif not all(c.available() for c in COLLECTORS.values()):
@@ -2456,9 +2664,16 @@ def main():
     print("Press Ctrl+C in this window to stop.\n")
     if not os.environ.get("CD_NO_BROWSER"):
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    def _stop(*_):                    # closing the terminal window (SIGHUP) or a kill (SIGTERM): finish the spreadsheets first
+        raise KeyboardInterrupt
+    import signal
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
+        flush_exports()
         print("Stopped.")
 
 
