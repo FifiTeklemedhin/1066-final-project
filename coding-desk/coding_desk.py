@@ -948,7 +948,15 @@ def apply_schema(body) -> dict:
     _, paths_old, _ = code_tables(state["columns"])
     out, log, archive = {}, [], []
     if "columns" in body:
-        new = clean_columns(body["columns"] or [], "c")
+        raw = [dict(c) for c in (body["columns"] or [])]
+        sent, old_parent = {c.get("id") for c in raw}, {c["id"]: c.get("parent") or "" for c in state["columns"]}
+        for c in raw:                                      # sub-codes of a removed code move up to its parent (not to the top)
+            par, hops = c.get("parent") or "", 0
+            while par and par not in sent and par in old_parent and hops < 10:
+                par, hops = old_parent[par], hops + 1
+            if hops:
+                c["parent"] = par
+        new = clean_columns(raw, "c")
         _, paths_new, _ = code_tables(new)
         l, a = _diff_schema(state["columns"], new, "c", paths_old, paths_new, usage, who, now)
         log += l; archive += a
@@ -2431,6 +2439,7 @@ $("projSel").onchange = async e => {
   else if (!S.settings.coder_name) setTimeout(() => $("btnSettings").click(), 400);
 })();
 </script>
+<script src="/web/analysis_core.js"></script>
 <script src="/web/analyze.js"></script>
 <script src="/web/tour.js"></script>
 </body>
@@ -2764,7 +2773,7 @@ def text_data() -> dict:
 
 
 WEB_DIR = ROOT / "web"
-WEB_FILES = {"analyze.js": "text/javascript; charset=utf-8", "analyze.css": "text/css; charset=utf-8",
+WEB_FILES = {"analysis_core.js": "text/javascript; charset=utf-8", "analyze.js": "text/javascript; charset=utf-8", "analyze.css": "text/css; charset=utf-8",
              "tour.js": "text/javascript; charset=utf-8", "tour.css": "text/css; charset=utf-8"}
 
 

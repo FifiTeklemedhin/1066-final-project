@@ -38,6 +38,10 @@ COMMENTS_LOG = ROOT / "comments_done.txt"
 PROFILE_DIR = APP_DIR / "browser-profile"
 HIDDEN_JOB_KEYS = ("opts",)
 
+
+class SkipVideo(Exception):
+    """A video we deliberately don't keep (e.g. a photo slideshow, which TikTok serves as audio only)."""
+
 ALLOWED_HOSTS = {"tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com", "m.tiktok.com"}
 
 CSV_FIELDS = [
@@ -422,6 +426,15 @@ def download_video(job, target_url, vid, opts):
     for f in folder.glob(f"{vid}.*"):
         if f.suffix.lower() in (".mp4", ".webm", ".mov", ".m4v"):
             vfile = str(f.relative_to(ROOT))
+    if not vfile:
+        # Photo slideshows come down as an audio track only (.m4a): there is no video to code, so don't call it saved.
+        leftovers = [f for f in folder.glob(f"{vid}.*")]
+        for f in leftovers:
+            f.unlink(missing_ok=True)
+        if not any(folder.iterdir()):
+            folder.rmdir()
+        kind = "a photo slideshow (TikTok gives only its audio)" if any(f.suffix.lower() in (".m4a", ".mp3", ".aac") for f in leftovers) else "no video file was downloaded"
+        raise SkipVideo(kind)
     caps = [str(f.relative_to(ROOT)) for f in folder.glob(f"{vid}.*") if f.suffix.lower() in (".vtt", ".srt")]
     jfile = folder / f"{vid}.info.json"
     skip = ("formats", "requested_formats", "requested_downloads", "http_headers", "thumbnails", "_format_sort_fields")
@@ -444,6 +457,8 @@ def collect_one(job, info, opts):
             vid = full.get("id", vid)
             page_url = full.get("webpage_url") or page_url
             desc = (full.get("description") or "")[:80]
+        except SkipVideo as e:
+            status = "skipped (" + str(e) + ")"
         except Exception as e:
             msg = str(job.get("last_error") or e)[:200]
             status = "failed: " + msg

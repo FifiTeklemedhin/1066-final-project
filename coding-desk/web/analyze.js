@@ -84,7 +84,7 @@
     const notes = d.notes.filter(n => vset.has(n.video) && (coder === "*" || (n.coder || "(no name)") === coder));
     const roll = d.rollup !== false;                     // Settings: count sub-codes toward their parents (as the exports do)
     d.notes.forEach(n => { delete n._eff; });
-    const eff = n => { if (!n._eff) { const s = new Set(n.codes); if (roll) n.codes.forEach(id => (byId[id] ? byId[id].ancestors : []).forEach(a => s.add(a))); n._eff = s; } return n._eff; };
+    const eff = n => { if (!n._eff) n._eff = AnalysisCore.effectiveCodes(n.codes, byId, roll); return n._eff; };
     const coded = vids.filter(v => notes.some(n => n.video === v.key));
     const visible = tree.filter(c => c.depth < A.f.depth);
     const vByKey = Object.fromEntries(d.videos.map(v => [v.key, v]));
@@ -269,16 +269,10 @@
     const codes = M.visible, unit = A.o.unit;
     const units = unit === "note" ? M.notes.map(n => ({ key: n.id, set: M.eff(n), notes: [n] }))
       : M.coded.map(v => { const ns = M.notes.filter(n => n.video === v.key), s = new Set(); ns.forEach(n => M.eff(n).forEach(x => s.add(x))); return { key: v.key, set: s, notes: ns }; });
-    // one pass over the units: each adds itself to every pair of codes it contains (fast with many codes and notes)
-    const idx = new Map(codes.map((c, i) => [c.id, i])), freq = codes.map(() => 0);
-    const both = codes.map((a, i) => codes.map((b, j) => (i === j || M.related(a.id, b.id)) ? null : []));
-    units.forEach(u => {
-      const here = []; u.set.forEach(id => { const i = idx.get(id); if (i !== undefined) here.push(i); });
-      here.forEach(i => { freq[i]++; });
-      for (let x = 0; x < here.length; x++) for (let y = 0; y < here.length; y++) { const cell = both[here[x]][here[y]]; if (x !== y && cell) cell.push(u); }
-    });
+    const pc = AnalysisCore.pairCounts(units.map(u => u.set), codes.map(c => c.id), (i, j) => M.related(codes[i].id, codes[j].id));
+    const freq = pc.freq, both = pc.both.map(row => row.map(cell => cell && cell.map(k => units[k])));
     const value = (i, j) => { const u = both[i][j]; if (!u) return null; const k = u.length;
-      return A.o.norm === "jaccard" ? (freq[i] + freq[j] - k ? k / (freq[i] + freq[j] - k) : 0) : k; };
+      return A.o.norm === "jaccard" ? AnalysisCore.jaccard(k, freq[i], freq[j]) : k; };
     return { codes, units, freq, both, value };
   }
   const unitWord = () => A.o.unit === "note" ? "note" : "video";
@@ -456,10 +450,8 @@
     const has = (ns, id) => new Set(ns.filter(n => M.eff(n).has(id)).map(n => n.video));
     const rows = M.visible.map(c => { const sa = has(nA, c.id), sb = has(nB, c.id); let a = 0, b = 0, cc = 0, dd = 0;
       shared.forEach(v => { const x = sa.has(v.key), y = sb.has(v.key); if (x && y) a++; else if (x) b++; else if (y) cc++; else dd++; });
-      const n = shared.length, po = (a + dd) / n, pe = ((a + b) * (a + cc) + (cc + dd) * (b + dd)) / (n * n), k = pe === 1 ? null : (po - pe) / (1 - pe);
-      // approximate standard error (Cohen 1960): with few videos the interval is wide, which is the point of showing it
-      const se = k == null ? null : Math.sqrt(po * (1 - po) / (n * (1 - pe) * (1 - pe)));
-      return { c, a, b, cc, dd, po, k, used: (a + b + cc) / n, lo: k == null ? null : Math.max(-1, k - 1.96 * se), hi: k == null ? null : Math.min(1, k + 1.96 * se) }; });
+      const K = AnalysisCore.cohenKappa(a, b, cc, dd);     // with few videos the interval is wide, which is the point of showing it
+      return { c, a, b, cc, dd, po: K.po, k: K.k, used: (a + b + cc) / K.n, lo: K.lo, hi: K.hi }; });
     const defined = rows.filter(r => r.k != null), good = defined.filter(r => r.k >= .6).length, flat = rows.length - defined.length;
     // video properties: exact agreement (and mean difference for numbers)
     const propsOf = (v, coder) => v.props_by === coder ? v.props : (v.other_props || {})[coder] || null;
@@ -492,19 +484,9 @@
 
 
   /* ================= text analysis ================= */
-  const STOP = new Set(("a about above after again against all almost also am an and any are aren't as at be because been before being below between both but by can can't cannot could couldn't did didn't do does doesn't doing don't down during each either else even ever every few for from further get gets getting go goes going gonna got gotta had hadn't has hasn't have haven't having he he'd he'll he's her here here's hers herself him himself his how how's i i'd i'll i'm i've if in into is isn't it it'd it'll it's its itself just know let let's like lot many may me might more most much must mustn't my myself need no nor not now of off oh ok okay on once one only or other ought our ours ourselves out over own really right said same say says see shan't she she'd she'll she's should shouldn't so some something still such sure than that that's the their theirs then there there's these thing things think this those though through to too uh um under until up upon use very wanna want was wasn't way well went were weren't what what's when when's where where's whether which while who who's whom whose why why's will with won't would wouldn't yeah yes yet you you'd you'll you're you've your yours yourself yourselves don didn doesn isn wasn aren weren couldn wouldn shouldn ve ll re im dont thats youre theyre").split(" "));
-  const PRON = new Set("we they us them our their ours theirs ourselves themselves we're they're we've they've we'll they'll".split(" "));
   const SRC = [["transcripts", "Transcripts"], ["comments", "Comments"], ["notes", "Your notes"]];
-  const tokenize = t => (String(t).toLowerCase().replace(/[‘’]/g, "'").match(/[a-z0-9][a-z0-9']*/g) || []).map(w => w.replace(/'s$/, "").replace(/^'+|'+$/g, ""));
-  const isStop = w => (STOP.has(w) || (A.o.pron === "drop" && PRON.has(w)) || w.length < 2 || /^\d+$/.test(w));
-  function termsOf(text) {
-    const t = tokenize(text), out = [];
-    for (let i = 0; i < t.length; i++) {
-      if (!isStop(t[i]) && t[i].length > 2) out.push(t[i]);
-      if (A.o.phrases === "on" && i + 1 < t.length && !isStop(t[i]) && !isStop(t[i + 1])) out.push(t[i] + " " + t[i + 1]);
-    }
-    return out;
-  }
+  const tokenize = AnalysisCore.tokenize;
+  const termsOf = text => AnalysisCore.terms(text, { phrases: A.o.phrases === "on", dropPronouns: A.o.pron === "drop" });
   const noteText = n => [n.text, ...A.data.fields.filter(f => f.type === "text").map(f => n.fields[f.id])].filter(Boolean).join(" ");
   function docOf(key, src) {                // all text of one video in a source
     const tv = A.text[key] || { cues: [], comments: [] };
@@ -512,26 +494,10 @@
     if (src === "comments") return tv.comments.map(c => c[0]).join(" ");
     return M.notes.filter(n => n.video === key).map(noteText).join(" ");
   }
-  function countTerms(keys, src) { const c = new Map(); let n = 0; keys.forEach(k => termsOf(docOf(k, src)).forEach(w => { c.set(w, (c.get(w) || 0) + 1); n++; })); return { c, n }; }
-  // Weighted log-odds with an informative Dirichlet prior (Monroe, Colaresi & Quinn 2008). The z-score ranks words;
-  // it isn't corrected for testing many words at once, so the UI presents results as leads, not significance tests.
-  function logOdds(A1, B1) {
-    const prior = new Map(); A1.c.forEach((v, w) => prior.set(w, v)); B1.c.forEach((v, w) => prior.set(w, (prior.get(w) || 0) + v));
-    const a0 = A1.n + B1.n, out = [];
-    prior.forEach((a, w) => { if (a < 3) return; const ya = A1.c.get(w) || 0, yb = B1.c.get(w) || 0;
-      const d = Math.log((ya + a) / (A1.n + a0 - ya - a)) - Math.log((yb + a) / (B1.n + a0 - yb - a));
-      out.push({ w, ya, yb, z: d / Math.sqrt(1 / (ya + a) + 1 / (yb + a)) }); });
-    return out;
-  }
-  function tfidf(keysA, keysB, src) {       // each video is a document; a group's score = mean tf-idf over its videos
-    const all = [...keysA, ...keysB], docs = new Map(), df = new Map();
-    all.forEach(k => { const t = termsOf(docOf(k, src)), c = new Map(); t.forEach(w => c.set(w, (c.get(w) || 0) + 1)); docs.set(k, { c, n: t.length }); c.forEach((_, w) => df.set(w, (df.get(w) || 0) + 1)); });
-    const N = all.length, score = keys => { const s = new Map(); keys.forEach(k => { const d = docs.get(k); if (!d.n) return; d.c.forEach((v, w) => s.set(w, (s.get(w) || 0) + v / d.n * Math.log(N / df.get(w)))); }); s.forEach((v, w) => s.set(w, v / Math.max(1, keys.length))); return s; };
-    const sa = score(keysA), sb = score(keysB), cnt = keys => { const c = new Map(); keys.forEach(k => docs.get(k).c.forEach((v, w) => c.set(w, (c.get(w) || 0) + v))); return c; };
-    const ca = cnt(keysA), cb = cnt(keysB);
-    return { a: [...sa].filter(([w]) => (ca.get(w) || 0) >= 2).map(([w, v]) => ({ w, s: v, ya: ca.get(w) || 0, yb: cb.get(w) || 0 })),
-             b: [...sb].filter(([w]) => (cb.get(w) || 0) >= 2).map(([w, v]) => ({ w, s: v, ya: ca.get(w) || 0, yb: cb.get(w) || 0 })) };
-  }
+  const countTerms = (keys, src) => AnalysisCore.countTerms(keys.map(k => termsOf(docOf(k, src))));
+  // log-odds and TF-IDF live in analysis_core.js (tested); results are presented as leads, not significance tests
+  const logOdds = (A1, B1) => AnalysisCore.logOdds(A1, B1);
+  const tfidf = (keysA, keysB, src) => AnalysisCore.tfidf(keysA.map(k => termsOf(docOf(k, src))), keysB.map(k => termsOf(docOf(k, src))));
   const hasText = (k, src) => src === "notes" ? M.notes.some(n => n.video === k) : src === "transcripts" ? (A.text[k] || {}).cues && A.text[k].cues.length > 0 : (A.text[k] || {}).comments && A.text[k].comments.length > 0;
   function textOpts() {
     return seg2("phrases", [["on", "Words + 2-word phrases"], ["off", "Single words"]], "Terms") +

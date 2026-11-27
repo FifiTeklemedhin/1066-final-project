@@ -91,5 +91,14 @@ handle fine. For R or Stata, Settings > Spreadsheet column names switches to sho
 Text that starts with = + - or @ gets a leading apostrophe (') in the CSVs, so Excel or Sheets show it as text instead
 of running it as a formula. If the spreadsheets can't be updated (e.g. a CSV is open in Excel), a red notice says so.
 
+Running the tests (for anyone changing the code)
+  From this folder:   python3 -m unittest discover -s tests -v
+  Nothing to install. They build small synthetic projects in a temporary folder, so your real data is never touched.
+  They check the export joins, sub-code roll-up, short column names, formula safety, codebook history (archive,
+  restore, stale saves), projects, the server's safety checks, the collectors' link checking and "Saved"
+  regressions, and the analysis math (kappa, log-odds, TF-IDF, co-occurrence) in web/analysis_core.js, including that
+  the Analyze tab counts every code exactly as the CSV exports do. The JavaScript tests need Node.js; without it they
+  are skipped.
+
 Safety: it only listens on your own computer, needs a random per-launch key, refuses requests from other
 websites, only accepts tiktok.com and youtube.com links, and runs no logins of its own.

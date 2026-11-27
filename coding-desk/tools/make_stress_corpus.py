@@ -170,20 +170,29 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--videos", type=int, default=400)
     ap.add_argument("--seed", type=int, default=1066)
+    ap.add_argument("--out", help="project folder to write (default: projects/stress_test); the tests use a temporary one")
+    ap.add_argument("--no-media", action="store_true", help="empty placeholder .mp4 files instead of playable clips (fast; no ffmpeg)")
     args = ap.parse_args()
-    rng = random.Random(args.seed)
-    try:
-        import imageio_ffmpeg
-        ff = imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:
-        sys.exit("Needs Coding Desk's Python with imageio-ffmpeg: run  .venv/bin/python tools/make_stress_corpus.py")
+    build(args.videos, args.seed, Path(args.out) if args.out else APP / "projects" / PID, media=not args.no_media)
 
-    base = APP / "projects" / PID
+
+def build(n_videos=400, seed=1066, base=None, media=True, quiet=False):
+    """Write a synthetic project to `base`. Returns a summary dict (also used by the tests)."""
+    rng = random.Random(seed)
+    base = Path(base or APP / "projects" / PID)
+    ff = None
+    if media:
+        try:
+            import imageio_ffmpeg
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            sys.exit("Needs Coding Desk's Python with imageio-ffmpeg: run  .venv/bin/python tools/make_stress_corpus.py (or add --no-media)")
+
     if base.exists():
         shutil.rmtree(base)
     lib, data = base / "library", base / "coding_data"
     data.mkdir(parents=True); lib.mkdir()
-    (base / "project.json").write_text(json.dumps({"name": NAME, "synthetic": True, "seed": args.seed}, indent=1))
+    (base / "project.json").write_text(json.dumps({"name": NAME, "synthetic": True, "seed": seed}, indent=1))
     cols, fields, props, by_path, kids, top_of = build_codebook()
     byid = {c["id"]: c for c in cols}
     theme_id = {t: by_path[t] for t in THEMES}
@@ -210,7 +219,7 @@ def main():
 
     durations = set(); videos = []
     election = time.mktime((2026, 11, 3, 12, 0, 0, 0, 0, -1))
-    for i in range(args.videos):
+    for i in range(n_videos):
         cr = rng.choice(creators); tt = cr["plat"] == "TikTok"
         d = int(min(120, max(10, rng.gauss(38 if tt else 70, 18 if tt else 25)))) // 5 * 5
         durations.add(d)
@@ -225,7 +234,7 @@ def main():
         vid = f"syn{i:05d}"
         videos.append({"i": i, "id": vid, "cr": cr, "tt": tt, "dur": d, "ts": ts, "issue": issue, "fmt": fmt,
                        "captions": rng.random() > .12, "views": int(rng.lognormvariate(9.5, 1.8))})
-    clips = make_clips(ff, base / ".clips", durations)
+    clips = make_clips(ff, base / ".clips", durations) if media else {}
 
     def theme_weights(v, pos):
         e, tt, news = v["cr"]["ext"], v["tt"], v["cr"]["ctype"] == "News outlet"
@@ -318,11 +327,12 @@ def main():
                 "comment_count": int(v["views"] * rng.uniform(.001, .01)), "duration": d, "tags": [v["issue"], "synthetic"], "categories": ["News & Politics"],
                 "channel_follower_count": cr["followers"], "repost_count": int(v["views"] * .005), "save_count": int(v["views"] * .004),
                 "track": "original sound" if tt else "", "scraped_at": "2026-11-26 12:00:00", "synthetic": True}
-        clip = clips[(d, v["i"] % 6)]
+        clip = clips.get((d, v["i"] % 6))
+        place = (lambda dst: shutil.copyfile(clip, dst)) if clip else (lambda dst: Path(dst).write_bytes(b""))
         if tt:
             folder = lib / "tiktok" / cr["tiktok_id"]; folder.mkdir(parents=True, exist_ok=True)
             key = f"tiktok/{cr['tiktok_id']}/{v['id']}.mp4"
-            shutil.copyfile(clip, folder / f"{v['id']}.mp4")
+            place(folder / f"{v['id']}.mp4")
             (folder / f"{v['id']}.info.json").write_text(json.dumps(info, indent=1))
             if v["captions"]:
                 (folder / f"{v['id']}.eng-US.vtt").write_text(vtt(cues))
@@ -330,7 +340,7 @@ def main():
             stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.gmtime(v["ts"]))
             folder = lib / "youtube" / cr["handle"] / stamp; folder.mkdir(parents=True, exist_ok=True)
             key = f"youtube/{cr['handle']}/{stamp}/video.mp4"
-            shutil.copyfile(clip, folder / "video.mp4")
+            place(folder / "video.mp4")
             (folder / "details.json").write_text(json.dumps(info, indent=1))
             if v["captions"]:
                 (folder / "captions.en.vtt").write_text(vtt(cues))
@@ -412,11 +422,16 @@ def main():
                                                        ensure_ascii=False, indent=1), encoding="utf-8")
     shutil.rmtree(base / ".clips", ignore_errors=True)
     n_codes = sum(1 for c in cols)
+    summary = {"videos": len(videos), "coded": len(coded), "uncoded": len(uncoded), "codes": n_codes, "notes": total,
+               "coder_b_videos": len(b_set), "coder_c_videos": len(c_set), "comments": sum(len(r) for r in comment_rows.values())}
+    if quiet:
+        return summary
     print(f"Built {NAME} in {base}")
     print(f"  {len(videos)} videos ({sum(v['tt'] for v in videos)} TikTok, {sum(not v['tt'] for v in videos)} YouTube), {len(coded)} coded, {len(uncoded)} left uncoded")
     print(f"  {n_codes} codes (deepest: 4 levels), {total} notes; Coder B double-coded {len(b_set)} videos, Coder C {len(c_set)}")
     print(f"  {sum(len(r) for r in comment_rows.values())} comments; {sum(not v['captions'] for v in videos)} videos without captions")
     print("Open it in Coding Desk from the project menu at the top left (spreadsheets are built on the first save).")
+    return summary
 
 
 if __name__ == "__main__":
