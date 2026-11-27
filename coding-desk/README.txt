@@ -54,6 +54,9 @@ Code tab
   Space, left/right arrows  play/pause, jump
   Codebook button           build your codes as a tree (colors, hotkeys, levels like Humor > Dark humor),
                             add typed note fields, and video properties (uses music? AI? tone?)
+                            History tab: every codebook change (who, when, how many notes used it), saved as
+                            codebook_changes.csv. Removing a code warns you how often it's used and archives it;
+                            Restore brings it back with everything coded with it.
   Settings                  your name, what an empty box is saved as (0 / FALSE / no / blank, NA ...),
                             and, if you want, a different videos folder to code instead of the library
 

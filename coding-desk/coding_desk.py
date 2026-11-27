@@ -48,6 +48,7 @@ NOTES_FILE = DATA_DIR / "coded_notes.csv"
 CODEBOOK_FILE = DATA_DIR / "codebook.csv"
 VIDEOS_FILE = DATA_DIR / "videos.csv"
 OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")   # names used by earlier versions
+CODEBOOK_LOG_FILE = DATA_DIR / "codebook_changes.csv"
 LIBRARY_DIR = ROOT / "library"   # the Collect tab saves here: library/tiktok/..., library/youtube/...
 PLATFORM_DIRS = ("tiktok", "youtube")
 # Projects: each has its own coding data and its own video library. The main project is the folders above (so data from
@@ -202,6 +203,9 @@ def load_state():
         "columns": normalize_codes(data.get("columns") or json.loads(json.dumps(DEFAULT_COLUMNS))),
         "properties": data["properties"] if "properties" in data else json.loads(json.dumps(DEFAULT_PROPERTIES)),
         "videos": data.get("videos", {}),
+        "archive": data.get("archive", []),               # removed codes / fields / properties, restorable
+        "codebook_log": data.get("codebook_log", []),     # every codebook change: the audit trail
+        "schema_version": int(data.get("schema_version", 0)),   # bumps on each codebook save (stale-tab check)
     }
 
 
@@ -250,6 +254,8 @@ def write_exports():
         try:
             NOTES_FILE.write_bytes(build_export())
             CODEBOOK_FILE.write_bytes(build_codebook())
+            if state.get("codebook_log"):
+                CODEBOOK_LOG_FILE.write_bytes(build_codebook_log())
             for old in OLD_EXPORTS:                          # earlier versions' files would now be stale copies
                 if old.exists():
                     old.unlink()
@@ -759,7 +765,8 @@ ZIP_GUIDE = """Coding Desk export
 ==================
 videos.csv       One row per video: its metadata, your video properties, memo and progress.
 coded_notes.csv  One row per coded moment (note): timestamp, note text and your codes.
-codebook.csv     What every column in your codes and video properties means.
+codebook.csv     What every column in your codes and video properties means (removed ones are listed as archived).
+codebook_changes.csv  Every change to the codebook: what, when, by whom, and how many notes used it.
 
 To combine them, join coded_notes.csv to videos.csv on the video_file column
 (VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas).
@@ -784,6 +791,7 @@ def build_zip() -> bytes:
         z.writestr("videos.csv", build_videos_export() or b"")
         z.writestr("coded_notes.csv", build_export())
         z.writestr("codebook.csv", build_codebook())
+        z.writestr("codebook_changes.csv", build_codebook_log())
         z.writestr("README.txt", ZIP_GUIDE)
     return buf.getvalue()
 
@@ -792,7 +800,7 @@ def build_codebook() -> bytes:
     import io
     buf = io.StringIO()
     w = SafeCSV(buf)
-    w.writerow(["column", "short_name", "type", "choices or range", "definition", "applies_to", "parent", "hotkey"])
+    w.writerow(["column", "short_name", "type", "choices or range", "definition", "applies_to", "parent", "hotkey", "status"])
     label = {"bool": "yes/no", "text": "text", "number": "number", "choice": "pick one"}
     by_id, paths, _ = code_tables(state["columns"])
     sn = short_names(state["columns"])
@@ -801,13 +809,18 @@ def build_codebook() -> bytes:
     for c in state["columns"]:
         if c["type"] == "bool":
             parent = paths.get(c.get("parent") or "", "")
-            w.writerow([paths[c["id"]], sn[c["id"]], "yes/no", "", c.get("definition", ""), "each note", parent, c.get("hotkey") or ""])
+            w.writerow([paths[c["id"]], sn[c["id"]], "yes/no", "", c.get("definition", ""), "each note", parent, c.get("hotkey") or "", "active"])
         else:
             w.writerow([c["name"], sn[c["id"]], label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
-                        c.get("definition", ""), "each note", "", ""])
+                        c.get("definition", ""), "each note", "", "", "active"])
     for c, short in zip(state["properties"], psn):
         w.writerow([c["name"], short, label[c["type"]], number_range(c) if c["type"] == "number" else "; ".join(c.get("choices", [])),
-                    c.get("definition", ""), "whole video", "", ""])
+                    c.get("definition", ""), "whole video", "", "", "active"])
+    for a in state.get("archive", []):                     # removed items keep their meaning on record
+        c = a["item"]
+        w.writerow([a.get("path") or c.get("name", ""), safe_name(c.get("name", "")), label.get(c.get("type"), c.get("type", "")),
+                    number_range(c) if c.get("type") == "number" else "; ".join(c.get("choices", []) or []), c.get("definition", ""),
+                    "whole video" if a.get("kind") == "property" else "each note", "", "", f"archived {a.get('removed_at', '')[:10]} ({a.get('used_in', 0)} uses)"])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
@@ -871,6 +884,128 @@ def number_range(c) -> str:
     if hi is not None:
         return f"at most {fmt(hi)}"
     return ""
+
+
+# ------------------------------------------------------------------ codebook history: archive, change log, usage
+def codebook_usage() -> dict:
+    """{id: {"notes": n, "videos": n}} for codes and note fields (notes that use them) and video properties (videos)."""
+    use = {}
+    for key, v in state["videos"].items():
+        seen = set()
+        for n in v.get("notes", []):
+            for cid, val in (n.get("vals") or {}).items():
+                if val is None or val == "" or val is False:
+                    continue
+                u = use.setdefault(cid, {"notes": 0, "videos": 0})
+                u["notes"] += 1
+                if cid not in seen:
+                    seen.add(cid); u["videos"] += 1
+        for pid, val in (v.get("props") or {}).items():
+            if val is not None and val != "":
+                u = use.setdefault(pid, {"notes": 0, "videos": 0}); u["videos"] += 1
+    return use
+
+
+def _kind(c, prefix):
+    return "property" if prefix == "p" else ("code" if c.get("type") == "bool" else "note field")
+
+
+def _diff_schema(old, new, prefix, paths_old, paths_new, usage, who, now):
+    """Log what changed between two versions of the codes/fields (prefix c) or properties (prefix p); archive removals."""
+    log, archive = [], []
+    o, n = {c["id"]: c for c in old}, {c["id"]: c for c in new}
+    label = lambda c, paths: paths.get(c["id"]) or c.get("name", "")
+    entry = lambda action, c, frm="", to="", paths=paths_new: {"at": now, "by": who, "action": action, "kind": _kind(c, prefix), "item_id": c["id"],
+        "item": label(c, paths), "from": frm, "to": to, "used_in": usage.get(c["id"], {}).get("notes" if prefix == "c" else "videos", 0)}
+    for cid, c in o.items():
+        if cid not in n:
+            log.append(entry("removed", c, paths=paths_old))
+            moved_kids = [k for k, kc in n.items() if k in o and o[k].get("parent") == cid and kc.get("parent") != cid]
+            archive.append({"item": c, "kind": _kind(c, prefix), "path": label(c, paths_old), "removed_at": now, "removed_by": who,
+                            "used_in": usage.get(cid, {}).get("notes" if prefix == "c" else "videos", 0), "children": moved_kids})
+    for cid, c in n.items():
+        if cid not in o:
+            log.append(entry("added", c)); continue
+        was = o[cid]
+        renamed, moved = was.get("name") != c.get("name"), (was.get("parent") or "") != (c.get("parent") or "")
+        if renamed or moved:          # a sub-code whose parent was renamed hasn't changed itself, so it isn't logged
+            log.append(entry("renamed" if renamed else "moved", c, label(was, paths_old), label(c, paths_new)))
+        if (was.get("definition") or "") != (c.get("definition") or ""):
+            log.append(entry("redefined", c, was.get("definition") or "", c.get("definition") or ""))
+        if was.get("type") != c.get("type"):
+            log.append(entry("type changed", c, was.get("type", ""), c.get("type", "")))
+        if was.get("choices") != c.get("choices") and c.get("type") == "choice":
+            log.append(entry("choices changed", c, "; ".join(was.get("choices") or []), "; ".join(c.get("choices") or [])))
+        if c.get("type") == "number" and (was.get("min"), was.get("max")) != (c.get("min"), c.get("max")):
+            log.append(entry("range changed", c, number_range(was), number_range(c)))
+    return log, archive
+
+
+def apply_schema(body) -> dict:
+    """Save a new codebook (codes + fields and/or properties), logging every change and archiving what was removed."""
+    who, now = state["settings"].get("coder_name", ""), time.strftime("%Y-%m-%d %H:%M:%S")
+    usage = codebook_usage()
+    _, paths_old, _ = code_tables(state["columns"])
+    out, log, archive = {}, [], []
+    if "columns" in body:
+        new = clean_columns(body["columns"] or [], "c")
+        _, paths_new, _ = code_tables(new)
+        l, a = _diff_schema(state["columns"], new, "c", paths_old, paths_new, usage, who, now)
+        log += l; archive += a
+        state["columns"] = out["columns"] = new
+    if "properties" in body:
+        new = clean_columns(body["properties"] or [], "p")
+        l, a = _diff_schema(state["properties"], new, "p", {}, {}, usage, who, now)
+        log += l; archive += a
+        state["properties"] = out["properties"] = new
+    state["codebook_log"].extend(log)
+    state["archive"].extend(archive)
+    state["schema_version"] += 1
+    out.update(version=state["schema_version"], changes=len(log))
+    return out
+
+
+def restore_archived(item_id: str) -> dict:
+    """Put a removed code / field / property back, with its original id, so everything coded with it reappears."""
+    idx = next((i for i in range(len(state["archive"]) - 1, -1, -1) if state["archive"][i]["item"]["id"] == item_id), None)
+    if idx is None:
+        raise ValueError("That item isn't in the archive.")
+    a = state["archive"][idx]
+    item, is_prop = dict(a["item"]), a["kind"] == "property"
+    target = state["properties"] if is_prop else state["columns"]
+    if any(c["id"] == item_id for c in target):
+        raise ValueError("It's already in the codebook.")
+    if item.get("type") == "bool":
+        if item.get("parent") and not any(c["id"] == item["parent"] for c in state["columns"]):
+            item["parent"] = ""                            # its parent is gone too: it comes back at the top level
+        item["hotkey"] = None
+    del state["archive"][idx]
+    if is_prop:
+        state["properties"] = clean_columns(state["properties"] + [item], "p")
+    else:
+        cols = state["columns"] + [item]
+        for kid in a.get("children", []):              # sub-codes that moved up when it was removed go back under it
+            for c in cols:
+                if c["id"] == kid and (c.get("parent") or "") == (item.get("parent") or ""):
+                    c["parent"] = item_id
+        state["columns"] = clean_columns(cols, "c")
+    _, paths, _ = code_tables(state["columns"])
+    state["codebook_log"].append({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "by": state["settings"].get("coder_name", ""), "action": "restored",
+                                  "kind": a["kind"], "item_id": item_id, "item": paths.get(item_id) or item.get("name", ""), "from": "", "to": "",
+                                  "used_in": a.get("used_in", 0)})
+    state["schema_version"] += 1
+    return {"columns": state["columns"], "properties": state["properties"], "version": state["schema_version"]}
+
+
+def build_codebook_log() -> bytes:
+    import io
+    buf = io.StringIO()
+    w = SafeCSV(buf)
+    w.writerow(["when", "who", "action", "what", "item", "from", "to", "used_in", "item_id"])
+    for e in state["codebook_log"]:
+        w.writerow([e.get("at", ""), e.get("by", ""), e.get("action", ""), e.get("kind", ""), e.get("item", ""), e.get("from", ""), e.get("to", ""),
+                    e.get("used_in", ""), e.get("item_id", "")])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
 def clean_columns(raw, prefix="c"):
@@ -1107,6 +1242,14 @@ INDEX_HTML = r'''<!doctype html>
   .colrow .btns { flex-wrap:wrap; justify-content:flex-end; }
   .dsub { padding:10px 18px 0; color:var(--muted); font-size:13px; }
   #dlgCols .db { max-height:50vh; }
+  .hh { font-size:14px; margin:4px 0 0; }
+  .histrow { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:var(--sunk); }
+  .histrow small { display:block; color:var(--muted); font-size:12px; }
+  .histrow small.def { font-style:italic; }
+  .histlog { font-size:12.5px; }
+  .histlog th { position:static; }
+  .histlog td small { display:block; color:var(--muted); font-size:11.5px; }
+  .histlog td:nth-child(-n+3) { white-space:nowrap; }
   .filters { margin-top:8px; font-size:13px; }
   .filters summary { cursor:pointer; color:var(--muted); }
   .fgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px 8px; margin:8px 0 4px; }
@@ -1189,6 +1332,7 @@ INDEX_HTML = r'''<!doctype html>
       <button id="dlVideos" type="button">Videos (CSV)<small>One row per video: metadata, your properties, progress</small></button>
       <button id="dlNotes" type="button">Coded notes (CSV)<small>One row per note, with its codes</small></button>
       <button id="dlBook" type="button">Codebook (CSV)<small>What each column means</small></button>
+      <button id="dlBookLog" type="button">Codebook history (CSV)<small>Every change: what, when, who</small></button>
       <button id="dlAll" type="button">Everything (zip)<small>All three, plus a short guide to joining them</small></button>
     </div></details>
     <button id="btnCodebook">Codebook</button>
@@ -1374,7 +1518,7 @@ INDEX_HTML = r'''<!doctype html>
 
 <dialog id="dlgCols">
   <div class="dh">Codebook</div>
-  <div class="tabs" style="padding:0 14px"><button class="ktab on" id="kTabCols" type="button">Codes</button><button class="ktab" id="kTabFields" type="button">Note fields</button><button class="ktab" id="kTabProps" type="button">Video properties</button></div>
+  <div class="tabs" style="padding:0 14px"><button class="ktab on" id="kTabCols" type="button">Codes</button><button class="ktab" id="kTabFields" type="button">Note fields</button><button class="ktab" id="kTabProps" type="button">Video properties</button><button class="ktab" id="kTabHist" type="button">History</button></div>
   <div class="dsub" id="kHelp"></div>
   <div class="db">
     <div id="colList"></div>
@@ -1738,7 +1882,7 @@ async function createCode(text) {                 // "Humor > Dark humor" create
     if (!f) { f = { id:newId(), name, type:"bool", choices:[], definition:"", parent, color: parent ? "" : nextColor(cols.filter(c => c.type === "bool")), hotkey:null }; cols.push(f); }
     parent = f.id; leaf = f.id;
   }
-  const r = await api("/api/schema", { columns:cols }); S.columns = r.columns; renderComposer(); renderNotes();
+  const r = await schemaSave({ columns:cols }); S.columns = r.columns; renderComposer(); renderNotes();
   if (!S.columns.some(c => c.id === leaf)) throw new Error("Codes can be nested up to " + MAX_DEPTH + " levels");
   toast("Created " + parts.join(" \u203a ")); return leaf;
 }
@@ -1916,6 +2060,7 @@ const menuItem = (id, path, name) => $(id).onclick = () => { $("dlMenu").open = 
 menuItem("dlVideos", "/api/export-videos", "videos.csv");
 menuItem("dlNotes", "/api/export", "coded_notes.csv");
 menuItem("dlBook", "/api/export-codebook", "codebook.csv");
+menuItem("dlBookLog", "/api/export-codebook-log", "codebook_changes.csv");
 menuItem("dlAll", "/api/export-all", "coding_desk_export.zip");
 document.addEventListener("click", e => { if (!$("dlMenu").contains(e.target)) $("dlMenu").open = false; });
 function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = S.settings.coder_name || "(add your name in Settings)"; }
@@ -1940,19 +2085,37 @@ $("sSave").onclick = async () => {
   if (r.library_path !== before) { S.cur = null; v.removeAttribute("src"); v.load(); renderNotes(); await refreshLibrary(); }
 };
 let draft = { codes:[], fields:[], properties:[] }, kTab = "codes";
+/* saving the codebook carries the version this tab last saw, so an old tab can't overwrite newer changes */
+async function schemaSave(body, path = "/api/schema") {
+  try {
+    const r = await api(path, { ...body, version:S.schemaVersion }); S.schemaVersion = r.version; return r;
+  } catch (err) {
+    if (/changed in another tab/.test(err.message)) {
+      if (confirm(err.message + "\n\nReload to get the latest codebook? (Edits you haven't saved in this window will be lost.)")) location.reload();
+      throw new Error("Not saved: the codebook changed elsewhere.");
+    }
+    throw err;
+  }
+}
+const CB = { usage:{}, archive:[], log:[], total:0 };          // from /api/codebook-info when the Codebook opens
+const usedIn = id => CB.usage[id] || { notes:0, videos:0 };
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 const FIELD_TYPES = [["text","Text"],["number","Number"],["choice","Pick one"]];
 const PROP_TYPES = [["bool","Yes / no"],["text","Text"],["number","Number"],["choice","Pick one"]];
 const KHELP = {
   codes: "Codes tag a moment with a theme, like Humor. Nest them to build levels (Humor > Dark humor). Give your most-used codes a hotkey. Coding a sub-code also counts toward its parent in your spreadsheets (you can turn that off in Settings).",
   fields: "Note fields hold a typed answer for a moment: some text, a number, or a pick-one choice (like Speaker).",
-  properties: "Video properties describe the video as a whole, like whether it uses music or what its overall tone is. You fill them in once per video, in the \"This video\" tab."
+  properties: "Video properties describe the video as a whole, like whether it uses music or what its overall tone is. You fill them in once per video, in the \"This video\" tab.",
+  history: "Every change to the codebook, with who and when (also saved as codebook_changes.csv). Removed items keep their coding: restore one and everything coded with it comes back."
 };
 const normDraft = () => { draft.codes = codeTree(draft.codes).map(t => t.col); draft.codes.forEach(c => { if (!draft.codes.some(p => p.id === c.parent)) c.parent = ""; }); };
 const depthOf = (c, byId) => { let d = 1, cur = c, n = 0; while (cur && cur.parent && byId[cur.parent] && n++ < 10) { d++; cur = byId[cur.parent]; } return d; };
 const heightOf = (c, list) => 1 + Math.max(0, ...list.filter(x => x.parent === c.id).map(x => heightOf(x, list)));
 function renderCols() {
-  ["Cols","Fields","Props"].forEach(k => $("kTab" + k).classList.toggle("on", ({Cols:"codes",Fields:"fields",Props:"properties"})[k] === kTab));
+  ["Cols","Fields","Props","Hist"].forEach(k => $("kTab" + k).classList.toggle("on", ({Cols:"codes",Fields:"fields",Props:"properties",Hist:"history"})[k] === kTab));
   $("kHelp").textContent = KHELP[kTab];
+  $("colAdd").hidden = kTab === "history";
+  if (kTab === "history") { renderHistory(); return; }
   $("colAdd").textContent = ({codes:"Add a code", fields:"Add a field", properties:"Add a property"})[kTab];
   if (kTab === "codes") { normDraft(); renderCodeRows(); return; }
   const list = draft[kTab], types = kTab === "fields" ? FIELD_TYPES : PROP_TYPES, nm = kTab === "fields" ? "Field name" : "Property name";
@@ -1975,14 +2138,26 @@ function renderCodeRows() {
     <input class="def" type="text" data-f="definition" value="${esc(c.definition || "")}" placeholder="Definition: what counts as this code? (shown as a tooltip while coding)">
   </div>`; }).join("") || `<p class="empty">No codes yet. Add one, then nest others under it to make levels.</p>`;
 }
-function openCodebook(tab) {
+async function openCodebook(tab) {
   draft = { codes: JSON.parse(JSON.stringify(codes())), fields: JSON.parse(JSON.stringify(fieldCols())), properties: JSON.parse(JSON.stringify(S.properties)) };
+  try { const i = await api("/api/codebook-info"); Object.assign(CB, { usage:i.usage, archive:i.archive, log:i.log, total:i.log_total }); S.schemaVersion = i.version; } catch (err) {}
   kTab = tab || "codes"; renderCols(); if (!$("dlgCols").open) $("dlgCols").showModal();
+}
+function renderHistory() {
+  const kindName = { code:"Code", "note field":"Note field", property:"Video property" };
+  const arch = CB.archive.slice().reverse();
+  $("colList").innerHTML = `<h3 class="hh">Removed (${arch.length})</h3>` + (arch.length ? arch.map(a => `<div class="histrow">
+      <div><b>${esc(a.path || a.item.name)}</b><small>${esc(kindName[a.kind] || a.kind)} &middot; removed ${esc((a.removed_at || "").slice(0, 16))}${a.removed_by ? " by " + esc(a.removed_by) : ""} &middot; ${plural(a.used_in || 0, a.kind === "property" ? "video" : "note")} at the time</small>${a.item.definition ? `<small class="def">${esc(a.item.definition)}</small>` : ""}</div>
+      <button type="button" data-restore="${esc(a.item.id)}">Restore</button></div>`).join("") : `<p class="empty">Nothing removed. Removed codes, fields and properties land here, with their definitions, and can be restored.</p>`)
+    + `<h3 class="hh">Changes${CB.total > CB.log.length ? ` (latest ${CB.log.length} of ${CB.total})` : ` (${CB.log.length})`}</h3>`
+    + (CB.log.length ? `<table class="histlog"><thead><tr><th>When</th><th>Who</th><th>Change</th><th>Item</th><th>Details</th></tr></thead><tbody>${CB.log.slice().reverse().map(e => `<tr><td>${esc((e.at || "").slice(0, 16))}</td><td>${esc(e.by || "")}</td><td>${esc(e.action)}</td><td>${esc(e.item)}<small>${esc(kindName[e.kind] || e.kind)}</small></td><td>${e.from || e.to ? `${esc(e.from || "(blank)")} &rarr; ${esc(e.to || "(blank)")}` : e.action === "removed" ? plural(e.used_in || 0, e.kind === "property" ? "video" : "note") + " used it" : ""}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="empty">No changes recorded yet. From now on, every change to the codebook is listed here and saved to codebook_changes.csv.</p>`);
 }
 $("btnCodebook").onclick = () => openCodebook("codes");
 $("kTabCols").onclick = () => { kTab = "codes"; renderCols(); };
 $("kTabFields").onclick = () => { kTab = "fields"; renderCols(); };
 $("kTabProps").onclick = () => { kTab = "properties"; renderCols(); };
+$("kTabHist").onclick = () => { kTab = "history"; renderCols(); };
 $("colAdd").onclick = () => {
   if (kTab === "codes") { draft.codes.push({ id:newId(), name:"New code", type:"bool", choices:[], definition:"", parent:"", color:nextColor(draft.codes), hotkey:null }); }
   else draft[kTab].push({ id:"", name:"New " + (kTab === "fields" ? "field" : "property"), type: kTab === "fields" ? "text" : "bool", choices:[], definition:"" });
@@ -1998,6 +2173,11 @@ $("colList").addEventListener("input", e => {
   const row = e.target.closest(".colrow"), c = draft[kTab][+row.dataset.i];
   if (f === "choices") c.choices = e.target.value.split(",").map(x => x.trim()).filter(Boolean);
   else if (f === "min" || f === "max") c[f] = e.target.value === "" ? null : Number(e.target.value);
+  else if (f === "type") {
+    const u = usedIn(c.id), n = kTab === "fields" ? u.notes : u.videos;
+    if (n && !confirm("\u201c" + c.name + "\u201d already has answers for " + plural(n, kTab === "fields" ? "note" : "video") + ". Answers that don't fit the new type (e.g. text in a number field) will stop showing.\n\nChange the type anyway? (It's recorded in the History tab.)")) { e.target.value = c.type; return; }
+    c.type = e.target.value;
+  }
   else c[f] = e.target.value;
   if (f === "type") renderCols();
 });
@@ -2007,11 +2187,23 @@ $("colList").addEventListener("change", e => {          // color and hotkey: app
   if (f === "color") { c.color = e.target.value; renderCols(); }
   else if (f === "hotkey") { const n = e.target.value ? +e.target.value : null; if (n) draft.codes.forEach(x => { if (x.hotkey === n) x.hotkey = null; }); c.hotkey = n; renderCols(); }
 });
-$("colList").addEventListener("click", e => {
+$("colList").addEventListener("click", async e => {
+  const rb = e.target.closest("[data-restore]");
+  if (rb) {
+    const dirty = JSON.stringify([...draft.codes, ...draft.fields]) !== JSON.stringify([...codes(), ...fieldCols()]) || JSON.stringify(draft.properties) !== JSON.stringify(S.properties);
+    if (dirty && !confirm("Restoring saves right away and reloads the codebook, so unsaved edits in this window will be lost. Continue?")) return;
+    try { const r = await schemaSave({ id:rb.dataset.restore }, "/api/codebook-restore"); S.columns = r.columns; S.properties = r.properties;
+      renderComposer(); renderNotes(); renderMarks(); renderVideoTab(); fillPropFilter(); await openCodebook("history"); toast("Restored. Everything coded with it is back."); }
+    catch (err) { toast(err.message); }
+    return;
+  }
   const b = e.target.closest("[data-m]"); if (!b) return;
   if (kTab !== "codes") {
     const i = +b.closest(".colrow").dataset.i, list = draft[kTab];
-    if (b.dataset.m === "del") { if (confirm("Remove this? Answers already recorded for it stop appearing in your spreadsheets.")) list.splice(i, 1); }
+    if (b.dataset.m === "del") {
+      const c = list[i], u = usedIn(c.id), n = kTab === "fields" ? u.notes : u.videos, what = kTab === "fields" ? "note" : "video";
+      if (confirm("Remove \u201c" + c.name + "\u201d?\n\n" + (n ? "It has answers for " + plural(n, what) + ". They're kept, but stop appearing in your charts and spreadsheets.\n\n" : "Nothing has been recorded for it yet.\n\n") + "You can restore it later from the History tab.")) list.splice(i, 1);
+    }
     else { const j = b.dataset.m === "up" ? i - 1 : i + 1; if (j >= 0 && j < list.length) [list[i], list[j]] = [list[j], list[i]]; }
     renderCols(); return;
   }
@@ -2031,8 +2223,10 @@ $("colList").addEventListener("click", e => {
     L.push({ id:newId(), name:"New sub-code", type:"bool", choices:[], definition:"", parent:me.id, color:"", hotkey:null });
   }
   else if (m === "del") {
-    const kids = L.filter(c => c.parent === me.id);
-    if (confirm("Remove \u201c" + me.name + "\u201d?" + (kids.length ? " Its sub-codes move up a level." : "") + " Notes already coded with it stop showing it in your spreadsheets.")) { kids.forEach(c => c.parent = me.parent || ""); L.splice(L.indexOf(me), 1); }
+    const kids = L.filter(c => c.parent === me.id), u = usedIn(me.id);
+    const msg = "Remove \u201c" + me.name + "\u201d?\n\n" + (u.notes ? "It's used in " + plural(u.notes, "note") + " across " + plural(u.videos, "video") + ". Those notes keep it, but it stops appearing in your charts and spreadsheets.\n\n" : "It hasn't been used yet.\n\n")
+      + (kids.length ? "Its " + plural(kids.length, "sub-code") + " move up a level.\n\n" : "") + "You can restore it later from the History tab.";
+    if (confirm(msg)) { kids.forEach(c => c.parent = me.parent || ""); L.splice(L.indexOf(me), 1); }
   }
   renderCols();
   if (m === "sub") { const rows = $("colList").querySelectorAll(".colrow"); const last = [...rows].find(r => r.dataset.id === L[L.length - 1].id); if (last) { last.scrollIntoView({ block:"nearest" }); last.querySelector('[data-f="name"]').select(); } }
@@ -2040,7 +2234,7 @@ $("colList").addEventListener("click", e => {
 $("colCancel").onclick = () => $("dlgCols").close();
 $("colSave").onclick = async () => {
   normDraft();
-  const r = await api("/api/schema", { columns:[...draft.codes, ...draft.fields], properties:draft.properties });
+  let r; try { r = await schemaSave({ columns:[...draft.codes, ...draft.fields], properties:draft.properties }); } catch (err) { toast(err.message); return; }
   S.columns = r.columns; S.properties = r.properties; $("dlgCols").close();
   renderComposer(); renderNotes(); renderMarks(); renderVideoTab(); fillPropFilter(); renderLibrary(); toast("Codebook saved");
 };
@@ -2224,7 +2418,7 @@ $("projSel").onchange = async e => {
 /* ---------------- start ---------------- */
 (async function boot() {
   loadProjects().catch(() => {});
-  const st = await api("/api/state"); S.settings = st.settings; S.columns = st.columns; S.properties = st.properties; S.info = st;
+  const st = await api("/api/state"); S.settings = st.settings; S.columns = st.columns; S.properties = st.properties; S.info = st; S.schemaVersion = st.schema_version;
   renderComposer(); renderFoot(); renderNotes();
   await refreshLibrary();
   let last = null; try { last = localStorage.getItem("cd_last"); } catch (e) {}
@@ -2351,7 +2545,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "library_path": str(root), "library_exists": root.is_dir(),
                                    "data_dir": str(DATA_DIR), "properties": state["properties"],
                                    "catalog": [{"key": k, "label": l, "group": g, "hint": h} for k, l, g, h in META_CATALOG],
-                                   "presets": META_PRESETS, "collect": collect_status()})
+                                   "presets": META_PRESETS, "collect": collect_status(), "schema_version": state["schema_version"]})
             if u.path == "/api/library":
                 return self._json({"videos": scan_library()})
             if u.path == "/api/analysis":
@@ -2375,6 +2569,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, build_videos_export(), "text/csv; charset=utf-8")
             if u.path == "/api/export-codebook":
                 return self._send(200, build_codebook(), "text/csv; charset=utf-8")
+            if u.path == "/api/export-codebook-log":
+                return self._send(200, build_codebook_log(), "text/csv; charset=utf-8")
+            if u.path == "/api/codebook-info":
+                return self._json({"usage": codebook_usage(), "archive": state["archive"], "log": state["codebook_log"][-500:],
+                                   "log_total": len(state["codebook_log"]), "version": state["schema_version"]})
             if u.path == "/api/export-all":
                 return self._send(200, build_zip(), "application/zip")
         return self._json({"error": "not found"}, 404)
@@ -2449,12 +2648,17 @@ class Handler(BaseHTTPRequestHandler):
                     v["done"] = bool(body["done"])
                 save_state()
                 return self._json({"ok": True})
-            if path == "/api/schema":
-                out = {}
-                if "columns" in body:                       # only change what was sent
-                    state["columns"] = out["columns"] = clean_columns(body["columns"] or [], "c")
-                if "properties" in body:
-                    state["properties"] = out["properties"] = clean_columns(body["properties"] or [], "p")
+            if path in ("/api/schema", "/api/codebook-restore"):
+                if "version" in body and body["version"] != state["schema_version"]:   # saved from a stale tab
+                    return self._json({"error": "The codebook was changed in another tab or window since you opened it.", "stale": True,
+                                       "version": state["schema_version"]}, 409)
+                if path == "/api/codebook-restore":
+                    try:
+                        out = restore_archived(str(body.get("id", "")))
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                else:
+                    out = apply_schema(body)                # only changes what was sent; logs and archives
                 save_state()
                 return self._json(out)
             if path == "/api/video-props":
@@ -2593,7 +2797,7 @@ def set_project(pid: str, remember: bool = True):
     flush_exports()                                        # finish the old project's spreadsheets first
     """Open a project: point the data files and the video library at its folders, and load its coding.
     remember=False (CD_PROJECT=... at startup) opens it without making it the one that opens next time."""
-    global PROJECT, DATA_DIR, DATA_FILE, NOTES_FILE, CODEBOOK_FILE, VIDEOS_FILE, OLD_EXPORTS, LIBRARY_DIR, EXPORT_PROBLEM
+    global PROJECT, DATA_DIR, DATA_FILE, NOTES_FILE, CODEBOOK_FILE, VIDEOS_FILE, OLD_EXPORTS, LIBRARY_DIR, EXPORT_PROBLEM, CODEBOOK_LOG_FILE
     if pid != "main" and not (PROJECTS_DIR / pid).is_dir():
         pid = "main"
     base = _project_folder(pid)
@@ -2601,6 +2805,7 @@ def set_project(pid: str, remember: bool = True):
     DATA_DIR = base / "coding_data"
     DATA_FILE, NOTES_FILE = DATA_DIR / "coding_data.json", DATA_DIR / "coded_notes.csv"
     CODEBOOK_FILE, VIDEOS_FILE = DATA_DIR / "codebook.csv", DATA_DIR / "videos.csv"
+    CODEBOOK_LOG_FILE = DATA_DIR / "codebook_changes.csv"
     OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")
     LIBRARY_DIR = base / "library"
     LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
