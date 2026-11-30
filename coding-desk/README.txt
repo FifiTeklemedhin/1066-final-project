@@ -75,6 +75,15 @@ Analyze tab
   Click any bar, cell, dot or link to read the coded segments behind it and jump to that moment.
   Every view downloads its table as CSV. A parent code always counts its sub-codes.
 
+Team coding
+  Click your name ("Coding as ... Team") at the top right:
+    - set the name your notes are signed with (each coder uses their own)
+    - Blind coding: see only your own notes, video properties and progress while coding independently
+    - Export my coding: a small file with only your work, to send to whoever merges the team's coding
+    - Import a coder's file: merges it under their name (a newer file from the same coder replaces their older notes;
+      codes are matched by name if their ids differ, new ones are added and logged; videos not in your library are listed)
+  Each coder keeps their own video properties and "finished" status. Compare coders in Analyze > Intercoder reliability.
+
 Your coding autosaves to coding_data/ (with a backup copy). It always keeps three spreadsheets up to date there:
   videos.csv       one row per video: its metadata, your video properties, memo, progress
   coded_notes.csv  one row per coded moment: timestamp, note and your codes

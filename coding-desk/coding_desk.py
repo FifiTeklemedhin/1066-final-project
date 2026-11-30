@@ -111,6 +111,7 @@ DEFAULT_SETTINGS = {
     "repeat_video_info": False,  # True = also copy each video's metadata + properties onto every note row (one flat sheet)
     "rollup_codes": True,        # True = coding a sub-code (Dark humor) also counts toward its parent (Humor) in the exports
     "column_names": "full",      # full = 'Humor > Dark humor' | short = humor_dark_humor (safe for R / Stata)
+    "blind_coding": False,       # True = each coder sees only their own notes, properties and progress (independent coding)
 }
 # Video properties: questions about the video as a whole (a "property sheet" for each video), unlike note codes
 # which tag a single moment. These three are starter examples; they can be edited or deleted.
@@ -206,6 +207,7 @@ def load_state():
         "archive": data.get("archive", []),               # removed codes / fields / properties, restorable
         "codebook_log": data.get("codebook_log", []),     # every codebook change: the audit trail
         "schema_version": int(data.get("schema_version", 0)),   # bumps on each codebook save (stale-tab check)
+        "imports": data.get("imports", []),               # coder files merged into this project
     }
 
 
@@ -468,8 +470,8 @@ def scan_library() -> list:
                 m = meta_for(p, root)
                 v = state["videos"].get(rel, {})
                 out.append({"key": rel, "creator": m["creator"], "posted": m["posted"],
-                            "description": m["description"][:140], "notes": len(v.get("notes", [])),
-                            "done": bool(v.get("done")), "platform": m["platform"], "scraped": m["scraped"],
+                            "description": m["description"][:140], "notes": len(visible_notes(v)) if v else 0,
+                            "done": done_for(v, me()) if v else False, "platform": m["platform"], "scraped": m["scraped"],
                             "props": v.get("props", {})})
                 n += 1
                 if n > 20000:
@@ -589,7 +591,7 @@ def cell_value(col, val, settings):
 
 
 def fixed_headers():
-    return {"coder", "coders", "properties_by", "video_folder", "video_file", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
+    return {"coder", "coders", "properties_by", "finished_by", "video_folder", "video_file", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
             "status", "notes_count"} | set(META_KEYS)
 
 
@@ -742,7 +744,7 @@ def build_videos_export(max_videos=None):
         tagged.append(name)
     buf = io.StringIO()
     w = SafeCSV(buf)
-    w.writerow(["video_file", "video_folder", "coders"] + sel + prop_headers(props) + ["properties_by", "video_memo", "status", "notes_count"] + tagged)
+    w.writerow(["video_file", "video_folder", "coders"] + sel + prop_headers(props) + ["properties_by", "video_memo", "status", "finished_by", "notes_count"] + tagged)
     for key in keys:
         v = state["videos"].get(key, {})
         notes = v.get("notes", [])
@@ -756,7 +758,8 @@ def build_videos_export(max_videos=None):
         w.writerow([key, str(Path(key).parent.as_posix()), "; ".join(coders)]
                    + [fm.get(k, "") for k in sel]
                    + [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
-                   + [v.get("props_by", "") if vp else "", v.get("memo", ""), status, len(notes)]
+                   + [v.get("props_by", "") if vp else "", v.get("memo", ""), status,
+                      "; ".join(c for c in sorted(set(coders_of(v)) | set(v.get("done_by") or {}), key=str.lower) if done_for(v, c)), len(notes)]
                    + [sum(1 for n in notes if c["id"] in applied_codes(n.get("vals", {}), by_id, anc, rollup)[1]) for c in bools])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
@@ -1003,6 +1006,205 @@ def restore_archived(item_id: str) -> dict:
                                   "used_in": a.get("used_in", 0)})
     state["schema_version"] += 1
     return {"columns": state["columns"], "properties": state["properties"], "version": state["schema_version"]}
+
+
+# ------------------------------------------------------------------ team coding: per-coder answers, blind view, coder files
+def me() -> str:
+    return state["settings"].get("coder_name", "")
+
+
+def primary_coder(v) -> str:
+    """Whose answers v["props"] / v["done"] are: whoever saved them first (older projects: the first note's coder)."""
+    return v.get("props_by") or next((n.get("coder") for n in v.get("notes", []) if n.get("coder")), "")
+
+
+def props_for(v, coder) -> dict:
+    if primary_coder(v) in ("", coder):
+        return v.get("props", {})
+    return ((v.get("reliability") or {}).get(coder) or {}).get("props", {})
+
+
+def set_props(v, coder, vals):
+    """Each coder's video properties are kept apart, so one coder never overwrites another's answers."""
+    if primary_coder(v) in ("", coder) or not v.get("props"):
+        v["props"], v["props_by"] = vals, coder
+    else:
+        v.setdefault("reliability", {}).setdefault(coder, {})["props"] = vals
+
+
+def done_for(v, coder) -> bool:
+    if coder in (v.get("done_by") or {}):
+        return bool(v["done_by"][coder])
+    rel = (v.get("reliability") or {}).get(coder)
+    if rel and "done" in rel:
+        return bool(rel["done"])
+    return bool(v.get("done")) if primary_coder(v) in ("", coder) else False
+
+
+def set_done(v, coder, val: bool):
+    v.setdefault("done_by", {})[coder] = bool(val)
+    if primary_coder(v) in ("", coder):
+        v["done"] = bool(val)
+
+
+def visible_notes(v) -> list:
+    """Blind coding: you see only your own notes (so another coder's work can't influence yours)."""
+    notes = v.get("notes", [])
+    if state["settings"].get("blind_coding"):
+        notes = [n for n in notes if (n.get("coder") or "") == me()]
+    return sorted(notes, key=lambda n: n["t"])
+
+
+def coders_of(v) -> list:
+    return sorted({n.get("coder") or "" for n in v.get("notes", [])} - {""}, key=str.lower)
+
+
+def team_summary() -> dict:
+    out = {}
+    for key, v in state["videos"].items():
+        for c in coders_of(v) + [c for c in (v.get("done_by") or {}) if c]:
+            row = out.setdefault(c, {"coder": c, "notes": 0, "videos": 0, "finished": 0})
+        for c in coders_of(v):
+            out[c]["videos"] += 1
+            out[c]["notes"] += sum(1 for n in v["notes"] if n.get("coder") == c)
+            out[c]["finished"] += 1 if done_for(v, c) else 0
+    return {"coders": sorted(out.values(), key=lambda r: (-r["notes"], r["coder"].lower())), "imports": state.get("imports", [])[-20:],
+            "me": me(), "blind": bool(state["settings"].get("blind_coding"))}
+
+
+def build_coder_file(coder: str = None) -> dict:
+    """One coder's work in this project, to send to whoever merges the team's coding (Team > Export my coding)."""
+    coder = coder if coder is not None else me()
+    videos = []
+    for key, v in state["videos"].items():
+        mine = [n for n in v.get("notes", []) if (n.get("coder") or "") == coder]
+        props, done = props_for(v, coder), done_for(v, coder)
+        if not (mine or props or done):
+            continue
+        p = resolve_video(key)
+        info = _details(p) if p else {}
+        videos.append({"key": key, "video_id": str(info.get("id", "")), "notes": mine, "props": props, "done": done})
+    name = next((x["name"] for x in list_projects() if x["id"] == PROJECT), PROJECT)
+    return {"format": "coding-desk-coder-file", "version": 1, "coder": coder, "project": name,
+            "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"), "codebook": {"columns": state["columns"], "properties": state["properties"]},
+            "videos": videos}
+
+
+def import_coder_file(pkg: dict, force: bool = False) -> dict:
+    """Merge one coder's file into this project. Codes are matched by id, else by their full path (else added and
+    logged); videos by path, else by platform id (else reported). Re-importing replaces that coder's earlier notes."""
+    if not isinstance(pkg, dict) or pkg.get("format") != "coding-desk-coder-file":
+        raise ValueError("That isn't a Coding Desk coder file (Team > Export my coding makes one).")
+    coder = str(pkg.get("coder") or "").strip()[:80]
+    if not coder:
+        raise ValueError("The file doesn't say whose coding it is.")
+    if coder == me() and not force:
+        raise ValueError(f"This file is coding by \"{coder}\", the name you're coding as here. Importing it would replace your own notes.")
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    cb = pkg.get("codebook") or {}
+    # --- codebook: map the file's ids to this project's
+    pcols = [c for c in (cb.get("columns") or []) if isinstance(c, dict) and c.get("id")]
+    _, pkg_paths, _ = code_tables(pcols)
+    _, our_paths, _ = code_tables(state["columns"])
+    by_path = {path: cid for cid, path in our_paths.items()}
+    ours = {c["id"]: c for c in state["columns"]}
+    idmap, added = {}, []
+    by_pid = {c["id"]: c for c in pcols}
+    def depth(c, n=0):
+        par = by_pid.get(c.get("parent") or "")
+        return n if not par or n > 8 else depth(par, n + 1)
+    for c in sorted(pcols, key=depth):                     # parents first
+        cid = c["id"]
+        if cid in ours and ours[cid].get("type") == c.get("type"):
+            idmap[cid] = cid
+        elif c.get("type") == "bool" and pkg_paths.get(cid) in by_path:
+            idmap[cid] = by_path[pkg_paths[cid]]
+        elif c.get("type") != "bool" and any(o.get("name") == c.get("name") and o.get("type") == c.get("type") for o in state["columns"]):
+            idmap[cid] = next(o["id"] for o in state["columns"] if o.get("name") == c.get("name") and o.get("type") == c.get("type"))
+        else:
+            new = dict(c)
+            if new["id"] in ours:
+                new["id"] = "c_" + secrets.token_hex(4)
+            if new.get("type") == "bool":
+                new["parent"] = idmap.get(c.get("parent") or "", "")
+                new["hotkey"] = None
+            idmap[cid] = new["id"]; added.append(new)
+    added_props = []
+    pprops = [c for c in (cb.get("properties") or []) if isinstance(c, dict) and c.get("id")]
+    our_props = {c["id"]: c for c in state["properties"]}
+    pmap = {}
+    for c in pprops:
+        if c["id"] in our_props and our_props[c["id"]].get("type") == c.get("type"):
+            pmap[c["id"]] = c["id"]
+        else:
+            same = next((o for o in state["properties"] if o.get("name") == c.get("name") and o.get("type") == c.get("type")), None)
+            if same:
+                pmap[c["id"]] = same["id"]
+            else:
+                new = dict(c, id=c["id"] if c["id"] not in our_props else "p_" + secrets.token_hex(4)); pmap[c["id"]] = new["id"]; added_props.append(new)
+    if added or added_props:
+        state["columns"] = clean_columns(state["columns"] + added, "c")
+        state["properties"] = clean_columns(state["properties"] + added_props, "p")
+        _, paths_now, _ = code_tables(state["columns"])
+        for a, kind in [(a, "code" if a.get("type") == "bool" else "note field") for a in added] + [(a, "property") for a in added_props]:
+            state["codebook_log"].append({"at": now, "by": me(), "action": "added", "kind": kind, "item_id": a["id"],
+                                          "item": paths_now.get(a["id"]) or a.get("name", ""), "from": "", "to": f"imported from {coder}'s file", "used_in": 0})
+        state["schema_version"] += 1
+    cols = {c["id"]: c for c in state["columns"]}
+    props_known = {c["id"]: c for c in state["properties"]}
+    # --- videos
+    lib = {item["key"] for item in scan_library()}
+    by_vid = {}
+    for k in lib:
+        p = resolve_video(k)
+        vid = str(_details(p).get("id", "")) if p else ""
+        if vid:
+            by_vid.setdefault(vid, k)
+    matched, missing, n_notes, replaced = 0, [], 0, 0
+    taken_ids = {n["id"] for v in state["videos"].values() for n in v.get("notes", [])}
+    for pv in pkg.get("videos") or []:
+        key = pv.get("key") if pv.get("key") in lib else by_vid.get(str(pv.get("video_id") or ""))
+        if not key:
+            missing.append(pv.get("key") or pv.get("video_id") or "?"); continue
+        matched += 1
+        v = state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False})
+        before = len(v["notes"])
+        v["notes"] = [n for n in v["notes"] if (n.get("coder") or "") != coder]      # re-import replaces this coder's notes
+        replaced += before - len(v["notes"])
+        for n in pv.get("notes") or []:
+            vals = {}
+            for cid, val in (n.get("vals") or {}).items():
+                nid = idmap.get(cid)
+                if nid in cols:
+                    cv = clean_val(cols[nid], val)
+                    if cv is not None:
+                        vals[nid] = cv
+            note_id = str(n.get("id") or secrets.token_hex(4))
+            if note_id in taken_ids:
+                note_id = secrets.token_hex(4)
+            taken_ids.add(note_id)
+            try:
+                t = max(0.0, min(float(n.get("t", 0)), 86400.0))
+            except (TypeError, ValueError):
+                t = 0.0
+            v["notes"].append({"id": note_id, "created": str(n.get("created", ""))[:19], "coder": coder, "t": round(t, 2),
+                               "text": str(n.get("text", ""))[:20000], "vals": vals})
+            n_notes += 1
+        props = {}
+        for pid, val in (pv.get("props") or {}).items():
+            nid = pmap.get(pid)
+            if nid in props_known:
+                cv = clean_val(props_known[nid], val)
+                if cv is not None:
+                    props[nid] = cv
+        if props:
+            set_props(v, coder, props)
+        if "done" in pv:
+            set_done(v, coder, bool(pv["done"]))
+    summary = {"at": now, "by": me(), "coder": coder, "videos": matched, "notes": n_notes, "replaced": replaced,
+               "missing": len(missing), "missing_examples": missing[:5], "codes_added": len(added) + len(added_props)}
+    state.setdefault("imports", []).append(summary)
+    return summary
 
 
 def build_codebook_log() -> bytes:
@@ -1258,6 +1460,17 @@ INDEX_HTML = r'''<!doctype html>
   .histlog th { position:static; }
   .histlog td small { display:block; color:var(--muted); font-size:11.5px; }
   .histlog td:nth-child(-n+3) { white-space:nowrap; }
+  .trow { display:flex; gap:8px; } .trow input { flex:1; }
+  .trow2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .tblind { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:9px; background:var(--sunk); }
+  .tblind input { margin-top:3px; } .tblind small { display:block; color:var(--muted); font-size:12.5px; margin-top:2px; }
+  .tcoders { font-size:13px; } .tcoders th { position:static; } .tcoders td.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .tcoders tr.me td:first-child { font-weight:650; }
+  .tresult { border:1px solid var(--ok); color:var(--ink); background:color-mix(in srgb,var(--ok) 9%,transparent); border-radius:9px; padding:10px 12px; font-size:13px; }
+  .tresult.bad { border-color:var(--bad); background:color-mix(in srgb,var(--bad) 8%,transparent); }
+  .thow { font-size:13px; color:var(--muted); } .thow summary { cursor:pointer; } .thow li { margin:4px 0; }
+  .ncoder { display:inline-block; margin-top:3px; font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:99px; padding:0 7px; }
+  .blindnote { padding:6px 12px; font-size:12.5px; color:var(--muted); border-bottom:1px solid var(--line); background:var(--sunk); }
   .filters { margin-top:8px; font-size:13px; }
   .filters summary { cursor:pointer; color:var(--muted); }
   .fgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px 8px; margin:8px 0 4px; }
@@ -1335,7 +1548,7 @@ INDEX_HTML = r'''<!doctype html>
     <button id="btnPrev" class="codeonly" title="Previous video">&lsaquo;</button>
     <button id="btnNext" class="codeonly" title="Next video">&rsaquo;</button>
     <span class="sp"></span>
-    <button class="who" id="btnWho" type="button" title="Change who is coding (notes you add are signed with this name)">Coding as <strong id="coder"></strong> <span class="edit">Change</span></button>
+    <button class="who" id="btnWho" type="button" title="Your name, blind coding, and sharing or merging coders' work">Coding as <strong id="coder"></strong> <span class="edit">Team</span></button>
     <details class="menu" id="dlMenu"><summary>Download</summary><div class="items">
       <button id="dlVideos" type="button">Videos (CSV)<small>One row per video: metadata, your properties, progress</small></button>
       <button id="dlNotes" type="button">Coded notes (CSV)<small>One row per note, with its codes</small></button>
@@ -1533,6 +1746,31 @@ INDEX_HTML = r'''<!doctype html>
     <div><button id="colAdd" type="button">Add a column</button></div>
   </div>
   <div class="df"><button id="colCancel" type="button">Cancel</button><button id="colSave" type="button" class="primary">Save codebook</button></div>
+</dialog>
+
+<dialog id="dlgTeam">
+  <div class="dh">Team coding</div>
+  <div class="db">
+    <div class="fld2"><span>You're coding as</span>
+      <div class="trow"><input type="text" id="tName" placeholder="Your name"><button type="button" id="tNameSave">Save name</button></div>
+      <small>Every note you add is signed with this name. Each person on the team uses their own.</small></div>
+    <label class="tblind"><input type="checkbox" id="tBlind"><span><b>Blind coding</b>: show me only my own notes, video properties and progress
+      <small>Turn on while the team codes independently (for reliability), so no one is influenced by another coder. Turn off to see everyone's notes, each tagged with its coder.</small></span></label>
+    <div class="fld2"><span>Coders in this project</span><div id="tCoders"></div></div>
+    <div class="trow2">
+      <div class="fld2"><span>Share your coding</span><small>Makes a small file with only your notes, video properties and progress, to send to whoever merges the team's work.</small>
+        <div><button type="button" id="tExport">Export my coding</button></div></div>
+      <div class="fld2"><span>Merge a coder's file</span><small>Their notes are added under their name. A newer file from the same coder replaces their older notes.</small>
+        <div><input type="file" id="tFile" accept=".json,application/json" hidden><button type="button" id="tImport">Import a coder's file&hellip;</button></div></div>
+    </div>
+    <div id="tResult" class="tresult" hidden></div>
+    <details class="thow"><summary>How team coding works</summary><ol>
+      <li>The lead collects the videos and builds the codebook, then gives each coder a copy of the project folder (in <code>projects/</code>, or <code>library/</code> and <code>coding_data/</code> for the main project).</li>
+      <li>Each coder sets their own name here, turns on blind coding, and codes.</li>
+      <li>Each coder clicks <b>Export my coding</b> and sends the file to the lead.</li>
+      <li>The lead clicks <b>Import a coder's file</b> for each one, then compares coders in Analyze &gt; Intercoder reliability.</li></ol></details>
+  </div>
+  <div class="df"><button type="button" id="tClose" class="primary">Done</button></div>
 </dialog>
 
 <dialog id="dlgMeta">
@@ -1949,12 +2187,13 @@ function renderNotes() {
   const notes = S.cur ? S.cur.notes : [];
   $("nCount").textContent = notes.length ? "(" + notes.length + ")" : "";
   if (!S.cur) { $("notesWrap").innerHTML = `<p class="empty">Choose a video from the list to start coding.</p>`; return; }
-  if (!notes.length) { $("notesWrap").innerHTML = `<p class="empty">No notes yet. Play the video, then press <kbd>N</kbd> when something happens.</p>`; return; }
+  if (!notes.length) { $("notesWrap").innerHTML = (S.cur.blind ? `<div class="blindnote">Blind coding: showing only your notes.</div>` : "") + `<p class="empty">No notes yet. Play the video, then press <kbd>N</kbd> when something happens.</p>`; return; }
   const byId = codeMap(), fl = fieldCols();
   const chips = n => `<div class="tags">${codes().filter(c => n.vals[c.id] === true).map(c => `<span class="tag" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId))}">${esc(c.name)}</span>`).join("")}</div>`;
   const head = `<tr><th>Time</th><th>Note</th><th>Codes</th>${fl.map(c => `<th title="${esc(c.definition || c.name)}">${esc(c.name)}${rangeText(c) ? ` <small class="rng">${esc(rangeText(c))}</small>` : ""}</th>`).join("")}<th></th></tr>`;
-  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c${c.type === "number" ? " num" : ""}">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
-  $("notesWrap").innerHTML = `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+  const multi = !S.cur.blind && new Set(notes.map(n => n.coder)).size > 1;          // several coders: tag each note with its coder
+  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}${multi ? `<br><span class="ncoder">${esc(n.coder || "?")}</span>` : ""}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c${c.type === "number" ? " num" : ""}">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
+  $("notesWrap").innerHTML = (S.cur.blind ? `<div class="blindnote">Blind coding: showing only your notes (${esc(S.settings.coder_name || "")}). Turn it off under Coding as &gt; Team.</div>` : "") + `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
   fillComposer(); highlightNow();
 }
 $("notesWrap").addEventListener("click", e => {
@@ -2071,8 +2310,55 @@ menuItem("dlBook", "/api/export-codebook", "codebook.csv");
 menuItem("dlBookLog", "/api/export-codebook-log", "codebook_changes.csv");
 menuItem("dlAll", "/api/export-all", "coding_desk_export.zip");
 document.addEventListener("click", e => { if (!$("dlMenu").contains(e.target)) $("dlMenu").open = false; });
-function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = S.settings.coder_name || "(add your name in Settings)"; }
-$("btnWho").onclick = () => { $("btnSettings").click(); setTimeout(() => { $("sCoder").focus(); $("sCoder").select(); }, 50); };
+function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = (S.settings.coder_name || "(add your name)") + (S.settings.blind_coding ? " (blind)" : ""); }
+$("btnWho").onclick = () => openTeam();
+/* ---------------- team coding ---------------- */
+async function openTeam() {
+  $("tName").value = S.settings.coder_name || ""; $("tBlind").checked = !!S.settings.blind_coding; $("tResult").hidden = true;
+  await renderTeam(); if (!$("dlgTeam").open) $("dlgTeam").showModal();
+  if (!S.settings.coder_name) setTimeout(() => $("tName").focus(), 50);
+}
+async function renderTeam() {
+  const t = await api("/api/team");
+  $("tCoders").innerHTML = t.coders.length ? `<table class="tcoders"><thead><tr><th>Coder</th><th>Notes</th><th>Videos</th><th>Finished</th></tr></thead><tbody>${t.coders.map(c =>
+    `<tr class="${c.coder === t.me ? "me" : ""}"><td>${esc(c.coder)}${c.coder === t.me ? " (you)" : ""}</td><td class="n">${c.notes}</td><td class="n">${c.videos}</td><td class="n">${c.finished}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="empty" style="padding:4px 0">No one has coded in this project yet.</p>`;
+}
+async function refreshAfterTeamChange() {
+  const st = await api("/api/state"); S.settings = st.settings; S.columns = st.columns; S.properties = st.properties; S.schemaVersion = st.schema_version;
+  renderFoot(); renderComposer(); await refreshLibrary(); if (S.cur) await openVideo(S.cur.key);
+}
+$("tNameSave").onclick = async () => {
+  const name = $("tName").value.trim(); if (!name) { toast("Type your name first"); return; }
+  await api("/api/settings", { coder_name:name }); await refreshAfterTeamChange(); await renderTeam(); toast("You're coding as " + name);
+};
+$("tBlind").onchange = async e => {
+  await api("/api/settings", { blind_coding:e.target.checked }); await refreshAfterTeamChange();
+  toast(e.target.checked ? "Blind coding on: you see only your own notes" : "Blind coding off: everyone's notes are shown");
+};
+$("tExport").onclick = () => {
+  const who = (S.settings.coder_name || "coder").replace(/[^A-Za-z0-9]+/g, "_"), day = new Date().toISOString().slice(0, 10);
+  download("/api/coder-file", `coding_${who}_${day}.json`).then(() => toast("Saved your coding file. Send it to whoever merges the team's work."));
+};
+$("tImport").onclick = () => { $("tFile").value = ""; $("tFile").click(); };
+$("tFile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const show = (html, bad) => { $("tResult").hidden = false; $("tResult").className = "tresult" + (bad ? " bad" : ""); $("tResult").innerHTML = html; };
+  let file; try { file = JSON.parse(await f.text()); } catch (err) { show("That file isn't readable (it should be a .json coder file from Export my coding).", true); return; }
+  let r;
+  try { r = await api("/api/import-coder", { file }); }
+  catch (err) {
+    if (/name you're coding as/.test(err.message) && confirm(err.message + "\n\nImport it anyway? This replaces your own notes with the ones in the file.")) {
+      try { r = await api("/api/import-coder", { file, force:true }); } catch (err2) { show(esc(err2.message), true); return; }
+    } else { show(esc(err.message), true); return; }
+  }
+  show(`Merged <b>${esc(r.coder)}</b>'s coding: ${r.notes} note${r.notes === 1 ? "" : "s"} in ${r.videos} video${r.videos === 1 ? "" : "s"}`
+    + (r.replaced ? `, replacing ${r.replaced} older note${r.replaced === 1 ? "" : "s"} of theirs` : "") + "."
+    + (r.codes_added ? `<br>${r.codes_added} code${r.codes_added === 1 ? "" : "s"} from their codebook ${r.codes_added === 1 ? "wasn't" : "weren't"} in yours and ${r.codes_added === 1 ? "was" : "were"} added (see Codebook &gt; History).` : "")
+    + (r.missing ? `<br>${r.missing} video${r.missing === 1 ? " isn't" : "s aren't"} in this project's library, so ${r.missing === 1 ? "its" : "their"} coding was skipped (e.g. <code>${esc(r.missing_examples[0])}</code>).` : ""));
+  await refreshAfterTeamChange(); await renderTeam();
+};
+$("tClose").onclick = () => $("dlgTeam").close();
 $("btnSettings").onclick = () => {
   const s = S.settings;
   $("sCoder").value = s.coder_name; $("sSeek").value = s.seek_step; $("sLib").value = s.library_path;
@@ -2570,14 +2856,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "video not found"}, 404)
                 v = state["videos"].get(key, {})
                 return self._json({"key": key, "meta": full_meta(p, library_root().resolve()),
-                                   "captions": captions_for(p), "notes": sorted(v.get("notes", []), key=lambda n: n["t"]),
-                                   "memo": v.get("memo", ""), "done": bool(v.get("done")), "props": v.get("props", {})})
+                                   "captions": captions_for(p), "notes": visible_notes(v),
+                                   "memo": v.get("memo", ""), "done": done_for(v, me()), "props": props_for(v, me()),
+                                   "blind": bool(state["settings"].get("blind_coding"))})
             if u.path == "/api/export":
                 return self._send(200, build_export(), "text/csv; charset=utf-8")
             if u.path == "/api/export-videos":
                 return self._send(200, build_videos_export(), "text/csv; charset=utf-8")
             if u.path == "/api/export-codebook":
                 return self._send(200, build_codebook(), "text/csv; charset=utf-8")
+            if u.path == "/api/team":
+                return self._json(team_summary())
+            if u.path == "/api/coder-file":
+                return self._send(200, json.dumps(build_coder_file(), ensure_ascii=False, indent=1), "application/json; charset=utf-8")
             if u.path == "/api/export-codebook-log":
                 return self._send(200, build_codebook_log(), "text/csv; charset=utf-8")
             if u.path == "/api/codebook-info":
@@ -2592,7 +2883,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "unauthorized"}, 403)
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(min(n, 2_000_000)) or b"{}")
+            cap = 80_000_000 if urlparse(self.path).path == "/api/import-coder" else 2_000_000   # coder files can be large
+            body = json.loads(self.rfile.read(min(n, cap)) or b"{}")
         except Exception:
             return self._json({"error": "bad json"}, 400)
         path = urlparse(self.path).path
@@ -2645,7 +2937,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self._json({"error": "bad op"}, 400)
                 save_state()
-                return self._json({"note": note, "notes": sorted(v["notes"], key=lambda x: x["t"])})
+                return self._json({"note": note, "notes": visible_notes(v)})
             if path == "/api/video-meta":
                 key = str(body.get("v", ""))
                 if not resolve_video(key):
@@ -2654,7 +2946,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "memo" in body:
                     v["memo"] = str(body["memo"])[:20000]
                 if "done" in body:
-                    v["done"] = bool(body["done"])
+                    set_done(v, me(), bool(body["done"]))         # each coder has their own "finished"
                 save_state()
                 return self._json({"ok": True})
             if path in ("/api/schema", "/api/codebook-restore"):
@@ -2670,6 +2962,13 @@ class Handler(BaseHTTPRequestHandler):
                     out = apply_schema(body)                # only changes what was sent; logs and archives
                 save_state()
                 return self._json(out)
+            if path == "/api/import-coder":
+                try:
+                    out = import_coder_file(body.get("file"), force=bool(body.get("force")))
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                save_state()
+                return self._json(out)
             if path == "/api/video-props":
                 key = str(body.get("v", ""))
                 if not resolve_video(key):
@@ -2682,8 +2981,7 @@ class Handler(BaseHTTPRequestHandler):
                         cv = clean_val(known[pid], val)
                         if cv is not None:
                             vals[pid] = cv
-                v["props"] = vals
-                v["props_by"] = state["settings"].get("coder_name", "")      # who last saved this video's properties
+                set_props(v, me(), vals)                           # kept per coder: never overwrites another coder's answers
                 save_state()
                 return self._json({"props": vals})
             if path == "/api/settings":
@@ -2692,7 +2990,7 @@ class Handler(BaseHTTPRequestHandler):
                     if k in SETTING_RULES:
                         if v in SETTING_RULES[k]:
                             s[k] = v
-                    elif k in ("pause_on_typing", "resume_after_save", "setup_done", "repeat_video_info", "rollup_codes"):
+                    elif k in ("pause_on_typing", "resume_after_save", "setup_done", "repeat_video_info", "rollup_codes", "blind_coding"):
                         s[k] = bool(v)
                     elif k == "metadata_fields":
                         if isinstance(v, list):
