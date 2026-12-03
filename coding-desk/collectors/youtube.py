@@ -28,6 +28,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 try:
+    from . import naming
+except ImportError:
+    import naming
+
+try:
     import yt_dlp
 except ImportError:          # Coding Desk still runs; the Collect tab explains how to install it
     yt_dlp = None
@@ -454,20 +459,8 @@ def comment_rows(comments, vid, url):
 
 # ---------------------------------------------------------------- one folder per video
 def unique_video_dir(handle: str, stamp: str, vid: str) -> Path:
-    """downloads/<channel>/<post date-time>/ ; adds _2, _3 only if a different video shares the same second."""
-    base = OUT / safe_name(handle) / (stamp or "undated")
-    cand, n = base, 1
-    while cand.exists():
-        owner = ""
-        try:
-            owner = str(json.loads((cand / "details.json").read_text(encoding="utf-8")).get("id", ""))
-        except Exception:
-            pass
-        if owner == str(vid) or not any(cand.iterdir()):
-            return cand
-        n += 1
-        cand = base.with_name(f"{base.name}_{n}")
-    return cand
+    """<channel>/<posted time>_<title words>/ ; -2, -3 only if a different video lands on the same name."""
+    return naming.unique_dir(OUT / naming.handle_folder(handle) / (stamp or "undated"), vid)
 
 
 def _move_over(src, dst):
@@ -722,8 +715,7 @@ def download_video(job, url, vid, opts, with_comments):
     ts, exact = post_time(full)
     if ts and not slim.get("timestamp"):
         slim["timestamp"] = ts            # lets Coding Desk show a post date even when YouTube gave only a date
-    stamp = (time.strftime("%Y-%m-%d_%H-%M-%S", time.gmtime(ts)) if exact else
-             (utc(ts)[:10] + "_" + slug(full.get("title")) if ts else "undated_" + slug(full.get("title"))))
+    stamp = naming.video_folder_name(ts, full.get("title"), exact)       # <posted time>_<title words>, see naming.py
     folder, vfile, jfile, capnew, transcript = place_files(vid, creator_folder(full), stamp, video_src, caps, slim)
     shutil.rmtree(inc, ignore_errors=True)
     append_csv(row_from_info(full, "ok", vfile, jfile, ";".join(capnew), transcript, rel(folder)))

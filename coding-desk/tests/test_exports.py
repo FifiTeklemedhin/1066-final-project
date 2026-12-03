@@ -29,7 +29,8 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)), "video_file is unique in videos.csv")
         self.assertTrue(all(n["video_file"] in set(keys) for n in notes), "every note's video_file is in videos.csv")
         folders = [v["video_folder"] for v in vids]
-        self.assertLess(len(set(folders)), len(folders), "this corpus has TikTok creators with several videos per folder (why video_folder isn't the key)")
+        self.assertEqual(len(set(folders)), len(folders), "the readable layout gives every video its own folder")
+        self.assertTrue(all(re.match(r"^(tiktok|youtube)/[^/]+/\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-z0-9-]+(-\d+)?$", f) for f in folders), folders[:3])
 
     def test_rollup_marks_parents_only_when_on(self):
         _, paths, anc = self.m.code_tables(self.m.state["columns"])

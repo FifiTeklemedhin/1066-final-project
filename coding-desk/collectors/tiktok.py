@@ -25,6 +25,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 try:
+    from . import naming
+except ImportError:                     # run outside the package (tests import it both ways)
+    import naming
+
+try:
     import yt_dlp
 except ImportError:          # Coding Desk still runs; the Collect tab explains how to install it
     yt_dlp = None
@@ -393,7 +398,7 @@ def make_opts(job, opts):
         "no_warnings": True,
         "noplaylist": False,
         "logger": Logger(job),
-        "outtmpl": str(OUT / "%(uploader_id,uploader|unknown)s" / "%(id)s.%(ext)s"),
+        "outtmpl": str(OUT / ".incoming" / "%(id)s" / "%(id)s.%(ext)s"),   # filed into a readable folder after download
         "format": "best[ext=mp4]/best",
         "writesubtitles": bool(opts.get("captions")),
         "writeautomaticsub": bool(opts.get("captions")),
@@ -414,34 +419,49 @@ def make_opts(job, opts):
 
 
 def download_video(job, target_url, vid, opts):
+    """Download into a temporary folder, then file it as <handle>/<posted time>_<title words>/video.mp4 (see naming.py)."""
     with yt_dlp.YoutubeDL(make_opts(job, opts)) as ydl:
         full = ydl.extract_info(target_url, download=True)
     if full.get("entries"):
         full = next(iter(full["entries"]))
-    vid = full.get("id", vid)
-    handle = full.get("uploader_id") or full.get("uploader") or "unknown"
-    folder = OUT / handle
-    folder.mkdir(parents=True, exist_ok=True)
-    vfile = ""
-    for f in folder.glob(f"{vid}.*"):
-        if f.suffix.lower() in (".mp4", ".webm", ".mov", ".m4v"):
-            vfile = str(f.relative_to(ROOT))
-    if not vfile:
+    vid = str(full.get("id", vid))
+    inc = OUT / ".incoming" / vid
+    got = sorted(inc.glob(f"{vid}.*")) if inc.is_dir() else []
+    video = next((f for f in got if f.suffix.lower() in (".mp4", ".webm", ".mov", ".m4v")), None)
+    if not video:
         # Photo slideshows come down as an audio track only (.m4a): there is no video to code, so don't call it saved.
-        leftovers = [f for f in folder.glob(f"{vid}.*")]
-        for f in leftovers:
-            f.unlink(missing_ok=True)
-        if not any(folder.iterdir()):
-            folder.rmdir()
-        kind = "a photo slideshow (TikTok gives only its audio)" if any(f.suffix.lower() in (".m4a", ".mp3", ".aac") for f in leftovers) else "no video file was downloaded"
-        raise SkipVideo(kind)
-    caps = [str(f.relative_to(ROOT)) for f in folder.glob(f"{vid}.*") if f.suffix.lower() in (".vtt", ".srt")]
-    jfile = folder / f"{vid}.info.json"
+        audio = any(f.suffix.lower() in (".m4a", ".mp3", ".aac") for f in got)
+        _drop(inc)
+        raise SkipVideo("a photo slideshow (TikTok gives only its audio)" if audio else "no video file was downloaded")
+    handle = naming.handle_folder(full.get("uploader") or full.get("uploader_id") or "unknown")   # the @username, not the number
+    folder = naming.unique_dir(OUT / handle / naming.video_folder_name(full.get("timestamp"), full.get("description") or full.get("title")), vid)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / ("video" + video.suffix.lower())
+    if target.exists():
+        target.unlink()
+    video.replace(target)
+    caps = []
+    for f in got:
+        if f.suffix.lower() in (".vtt", ".srt") and f.exists():
+            c = folder / ("captions" + f.name[len(vid):])            # 123.eng-US.vtt -> captions.eng-US.vtt
+            f.replace(c); caps.append(str(c.relative_to(ROOT)))
     skip = ("formats", "requested_formats", "requested_downloads", "http_headers", "thumbnails", "_format_sort_fields")
     slim = {k: v for k, v in full.items() if k not in skip}
+    slim["scraped_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())   # when we collected it (UTC)
+    jfile = folder / "details.json"
     jfile.write_text(json.dumps(slim, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    _drop(inc)
+    vfile = str(target.relative_to(ROOT))
     append_csv(row_from_info(full, "ok", vfile, str(jfile.relative_to(ROOT)), ";".join(caps)))
     return full, vfile
+
+
+def _drop(folder: Path):
+    import shutil
+    shutil.rmtree(folder, ignore_errors=True)
+    parent = folder.parent
+    if parent.name == ".incoming" and parent.is_dir() and not any(parent.iterdir()):
+        parent.rmdir()
 
 
 def collect_one(job, info, opts):

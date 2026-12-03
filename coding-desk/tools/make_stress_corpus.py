@@ -28,6 +28,8 @@ import time
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP))
+from collectors import naming  # noqa: E402  (the collectors' folder-naming rules)
 PID, NAME = "stress_test", "Stress test (synthetic)"
 PALETTE = ["#d9480f", "#1971c2", "#2f9e44", "#9c36b5", "#e8a900", "#0c8599", "#c2255c", "#5f3dc4", "#495057", "#a61e4d"]
 
@@ -329,21 +331,15 @@ def build(n_videos=400, seed=1066, base=None, media=True, quiet=False):
                 "track": "original sound" if tt else "", "scraped_at": "2026-11-26 12:00:00", "synthetic": True}
         clip = clips.get((d, v["i"] % 6))
         place = (lambda dst: shutil.copyfile(clip, dst)) if clip else (lambda dst: Path(dst).write_bytes(b""))
-        if tt:
-            folder = lib / "tiktok" / cr["tiktok_id"]; folder.mkdir(parents=True, exist_ok=True)
-            key = f"tiktok/{cr['tiktok_id']}/{v['id']}.mp4"
-            place(folder / f"{v['id']}.mp4")
-            (folder / f"{v['id']}.info.json").write_text(json.dumps(info, indent=1))
-            if v["captions"]:
-                (folder / f"{v['id']}.eng-US.vtt").write_text(vtt(cues))
-        else:
-            stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.gmtime(v["ts"]))
-            folder = lib / "youtube" / cr["handle"] / stamp; folder.mkdir(parents=True, exist_ok=True)
-            key = f"youtube/{cr['handle']}/{stamp}/video.mp4"
-            place(folder / "video.mp4")
-            (folder / "details.json").write_text(json.dumps(info, indent=1))
-            if v["captions"]:
-                (folder / "captions.en.vtt").write_text(vtt(cues))
+        # the same readable layout the collectors use (collectors/naming.py)
+        plat = "tiktok" if tt else "youtube"
+        folder = naming.unique_dir(lib / plat / naming.handle_folder(cr["handle"]) / naming.video_folder_name(v["ts"], title), v["id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        key = folder.relative_to(lib).as_posix() + "/video.mp4"
+        place(folder / "video.mp4")
+        (folder / "details.json").write_text(json.dumps(info, indent=1))
+        if v["captions"]:
+            (folder / ("captions.eng-US.vtt" if tt else "captions.en.vtt")).write_text(vtt(cues))
         v["key"] = key
         if rng.random() < (.4 if tt else .7):
             for _ in range(rng.randint(3, 20 if tt else 40)):

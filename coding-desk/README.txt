@@ -1,13 +1,17 @@
 Coding Desk
 ===========
 Collect TikTok and YouTube videos, then watch, pause, type a note, and it is coded into a spreadsheet.
-One app, two tabs at the top: Collect and Code.
+One app, three tabs at the top: Collect, Code and Analyze.
 
 Starting it
-  Mac: double-click coding.command   (if it says "no appropriate access privileges",
-       run  chmod +x coding.command  once; if macOS blocks it: right-click > Open > Open)
-  Windows: double-click coding.bat
-  A page opens in your browser. Close the terminal window to stop.
+  Mac: double-click "Coding Desk.app" (in this folder; you can drag it to your Dock, but keep the app itself here).
+       It opens in your browser with no Terminal window. The first time, it sets itself up (about a minute; a
+       notification says so). If macOS says it can't check the app, right-click it > Open > Open, once.
+       To stop: Settings > Quit Coding Desk. Opening the app again while it runs just brings the page back.
+       If something goes wrong, details are in ~/Library/Logs/Coding Desk.log.
+       (The app can be rebuilt with:  python3 tools/make_app.py )
+  Mac, the older way: double-click coding.command (shows a Terminal window; close it to stop).
+  Windows: double-click coding.bat. A page opens in your browser. Close the black window to stop.
 
   You need Python 3.10 or newer (https://www.python.org/downloads/). For YouTube you also need
   Node.js (https://nodejs.org, the LTS installer); the Collect tab warns you if it can't find it.
@@ -37,10 +41,15 @@ Collect tab
   New videos appear in the Code tab automatically.
 
   Everything is saved in the library folder:
-    library/tiktok/<creator>/<video id>.mp4            the video, plus <video id>.info.json (every field TikTok gave)
-    library/tiktok/metadata.csv, comments.csv          one row per video / per comment
-    library/youtube/<channel>/<posted date-time>/      video.mp4, details.json, captions, transcript.txt, comments.csv
-    library/youtube/metadata.csv, comments.csv
+    library/<tiktok or youtube>/<creator handle>/<posted date-time>_<first words of the title>/
+        video.mp4, details.json (every field the platform gave), captions, transcript.txt, comments.csv
+      e.g. library/youtube/48news/2026-02-02_23-37-51_chuck-schumer-says-the-save-act/video.mp4
+    library/<tiktok or youtube>/metadata.csv, comments.csv   one row per video / per comment
+  Names are readable and searchable (sort by name for date order; search title words in Finder). Each is unique:
+  a creator plus the second a video was posted identifies it (a -2 is added if two ever match). The platform's own
+  video id is in details.json and metadata.csv. Libraries saved by older versions (long numbers) can be renamed,
+  with all coding kept attached, by quitting Coding Desk and running:  python3 tools/rename_library.py
+  (it shows the plan first; add --apply to do it, --project <name> for another project).
 
   Comments: YouTube needs no login. TikTok opens a separate Chrome window the first time; log in there
   (use a research account, not your personal one). That login stays in the browser-profile folder.

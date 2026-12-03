@@ -45,8 +45,7 @@ Each part answers one piece of the problem slide: collecting, coding, comparing.
 
 ## Before you present (checklist)
 
-- [ ] **Restart Coding Desk** with `coding.command` so it runs the latest version.
-- [ ] Main project → **Settings → Videos folder: clear it (leave blank).** It currently points at the stress-test library, so the mock-study videos won't show until you do this.
+- [ ] **Open Coding Desk.app** (in the coding-desk folder; quit any older copy first via Settings > Quit Coding Desk) so it runs the latest version.
 - [ ] Project menu (top left) shows **Main project**. **Team** → blind coding **off**.
 - [ ] Open the app once before presenting so the welcome tour doesn't pop up mid-demo (or press Skip).
 - [ ] Pick the YouTube link for step 1: a short (under 1 minute) that **isn't already collected**. Test it once at home on the same Wi-Fi.

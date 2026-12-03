@@ -1,7 +1,7 @@
 {
  "settings": {
   "coder_name": "Coder A",
-  "library_path": "",
+  "library_path": "/Users/fifi/Desktop/CS 1066/1066-final-project/coding-desk/projects/stress_test/library",
   "empty_bool": "0",
   "empty_number": "blank",
   "empty_text": "blank",
@@ -36,7 +36,7 @@
   "setup_done": true,
   "repeat_video_info": false,
   "rollup_codes": true,
-  "column_names": "short"
+  "column_names": "full"
  },
  "columns": [
   {

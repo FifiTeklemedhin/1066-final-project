@@ -1813,7 +1813,7 @@ INDEX_HTML = r'''<!doctype html>
     <label class="fld2"><span>Spreadsheet column names</span><select id="sCols"><option value="full">Full code paths: Polarizing rhetoric &gt; Us vs. them (easy to read; fine in Excel, pandas)</option><option value="short">Short names for R / Stata: polarizing_us_vs_them</option></select><small>Short names use only lowercase letters, numbers and _, and fit Stata's 32-character limit. codebook.csv always lists both.</small></label>
     <label><input type="checkbox" id="sRepeat"> Also copy each video's metadata and properties onto every row of coded_notes.csv<small style="display:block;color:var(--muted)">Off by default: those live in videos.csv, and you join the two files on video_file. Turn this on if you want one flat sheet.</small></label>
   </div>
-  <div class="df"><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
+  <div class="df"><button id="sQuit" type="button" class="ghost" style="margin-right:auto" title="Stop Coding Desk. Your work is already saved.">Quit Coding Desk</button><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
 </dialog>
 
 <dialog id="dlgCols">
@@ -2425,6 +2425,11 @@ menuItem("dlAll", "/api/export-all", "coding_desk_export.zip");
 document.addEventListener("click", e => { if (!$("dlMenu").contains(e.target)) $("dlMenu").open = false; });
 function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = (S.settings.coder_name || "(add your name)") + (S.settings.blind_coding ? " (blind)" : ""); }
 $("btnWho").onclick = () => openTeam();
+$("sQuit").onclick = async () => {
+  if (!confirm("Quit Coding Desk? Your work is already saved. Open it again from Coding Desk.app (or coding.command).")) return;
+  try { await api("/api/quit", {}); } catch (err) {}
+  document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;font:18px/1.5 var(--sans);color:var(--ink);background:var(--bg);text-align:center;padding:24px"><div><h1 style="font-size:28px;margin:0 0 8px">Coding Desk has stopped</h1><p style="margin:0;color:var(--muted)">Your work is saved. You can close this tab.</p></div></div>`;
+};
 /* ---------------- team coding ---------------- */
 async function openTeam() {
   $("tName").value = S.settings.coder_name || ""; $("tBlind").checked = !!S.settings.blind_coding; $("tResult").hidden = true;
@@ -3097,6 +3102,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": str(e)}, 400)
                 save_state()
                 return self._json({"shot": shot})
+            if path == "/api/quit":                      # the app has no Terminal window to close: stop cleanly from the page
+                def _quit():
+                    flush_exports()
+                    os._exit(0)
+                threading.Timer(0.4, _quit).start()
+                return self._json({"ok": True})
             if path == "/api/import-coder":
                 try:
                     out = import_coder_file(body.get("file"), force=bool(body.get("force")))

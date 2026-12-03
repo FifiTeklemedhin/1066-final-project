@@ -53,34 +53,42 @@ class DownloadRegressionTests(unittest.TestCase):
             youtube.download_video(job(), "https://www.youtube.com/watch?v=long1", "long1", {"max_minutes": 2}, False)
         self.assertEqual(self.rows(youtube), [], "no 'ok' row for a video that wasn't downloaded")
 
-    def fake_tiktok(self, ext):
-        out = self.tmp / "tiktok" / "creator1"
-        class FakeYDL:
+    def fake_tiktok(self, *exts):
+        inc = self.tmp / "tiktok" / ".incoming" / "777"
+        class FakeYDL:                                     # writes where yt-dlp would: the temporary download folder
             def __init__(self, opts): pass
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def extract_info(self, url, download=True):
-                out.mkdir(parents=True, exist_ok=True)
-                (out / f"777.{ext}").write_bytes(b"x")
-                return {"id": "777", "uploader_id": "creator1", "description": "test", "webpage_url": url}
+                inc.mkdir(parents=True, exist_ok=True)
+                for ext in exts:
+                    (inc / f"777.{ext}").write_bytes(b"x")
+                return {"id": "777", "uploader": "creator1", "uploader_id": "6800000000000000001", "timestamp": 1770075471,
+                        "description": "Senator says the SAVE Act #politics", "webpage_url": url}
         tiktok.yt_dlp = types.SimpleNamespace(YoutubeDL=FakeYDL)
-        return out
+        return self.tmp / "tiktok"
 
     def test_tiktok_slideshow_is_skipped_not_saved(self):
-        folder = self.fake_tiktok("m4a")
+        home = self.fake_tiktok("m4a")
         j = job()
         tiktok.collect_one(j, {"id": "777", "webpage_url": "https://www.tiktok.com/@creator1/video/777"}, {"skip_existing": False})
         self.assertTrue(j["items"][0]["status"].startswith("skipped (a photo slideshow"), j["items"][0]["status"])
         self.assertEqual(j["failed"], 0)
-        self.assertFalse(folder.exists() and any(folder.iterdir()), "the audio-only leftover is removed")
+        self.assertFalse((home / ".incoming").exists(), "the audio-only leftover is removed")
+        self.assertFalse((home / "creator1").exists())
         self.assertFalse(any(r.get("status") == "ok" for r in self.rows(tiktok)))
 
-    def test_tiktok_video_is_saved(self):
-        self.fake_tiktok("mp4")
+    def test_tiktok_video_is_saved_in_a_readable_folder(self):
+        home = self.fake_tiktok("mp4", "eng-US.vtt")
         j = job()
         tiktok.collect_one(j, {"id": "777", "webpage_url": "https://www.tiktok.com/@creator1/video/777"}, {"skip_existing": False})
         self.assertEqual(j["items"][0]["status"], "ok")
-        self.assertEqual([r["status"] for r in self.rows(tiktok)], ["ok"])
+        folder = home / "creator1" / "2026-02-02_23-37-51_senator-says-the-save-act"
+        self.assertEqual(sorted(f.name for f in folder.iterdir()), ["captions.eng-US.vtt", "details.json", "video.mp4"])
+        self.assertFalse((home / ".incoming").exists(), "the temporary folder is cleaned up")
+        rows = self.rows(tiktok)
+        self.assertEqual([r["status"] for r in rows], ["ok"])
+        self.assertEqual(rows[0]["video_file"], "creator1/2026-02-02_23-37-51_senator-says-the-save-act/video.mp4")
 
 
 if __name__ == "__main__":
