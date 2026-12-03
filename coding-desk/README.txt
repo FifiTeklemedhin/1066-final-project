@@ -48,6 +48,8 @@ Collect tab
 
 Code tab
   N, or just start typing   pause the video and capture the time
+  S (Alt+S while typing)    save the current frame as a screenshot (attaches to the note you're writing;
+                            all of them are in This video, coding_data/screenshots and the zip download)
   Alt+C                     find or create a code (type: Humor > Dark humor to make a sub-code)
   Enter                     save the note (Shift+Enter = new line, Esc = cancel)
   Alt+1 ... Alt+9           toggle the codes you gave a hotkey

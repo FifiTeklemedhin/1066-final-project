@@ -591,7 +591,7 @@ def cell_value(col, val, settings):
 
 
 def fixed_headers():
-    return {"coder", "coders", "properties_by", "finished_by", "video_folder", "video_file", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
+    return {"coder", "coders", "properties_by", "finished_by", "video_folder", "video_file", "screenshots", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
             "status", "notes_count"} | set(META_KEYS)
 
 
@@ -682,7 +682,7 @@ def build_export() -> bytes:
     w = SafeCSV(buf)
     by_id, paths, anc = code_tables(cols)
     rollup = bool(s.get("rollup_codes", True))
-    head = ["coder", "video_file", "video_folder"] + sel + pheads + ["timestamp", "timestamp_sec", "note", "codes"] \
+    head = ["coder", "video_file", "video_folder"] + sel + pheads + ["timestamp", "timestamp_sec", "note", "codes", "screenshots"] \
         + unique_headers(cols, avoid=pheads) + (["video_memo"] if flat else []) + ["noted_at"]
     w.writerow(head)
     for key in sorted(state["videos"]):
@@ -703,14 +703,14 @@ def build_export() -> bytes:
             pvals = [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
         memo = [v.get("memo", "")] if flat else []
         if not notes:
-            w.writerow([v.get("props_by", ""), key, folder] + mvals + pvals + ["", "", "(no notes)", ""]
+            w.writerow([v.get("props_by", ""), key, folder] + mvals + pvals + ["", "", "(no notes)", "", ""]
                        + [cell_value(c, None, s) for c in cols] + memo + [""])
         for n in notes:
             vals = n.get("vals", {})
             direct, eff = applied_codes(vals, by_id, anc, rollup)
             listed = "; ".join(paths[c["id"]] for c in cols if c["id"] in direct)
             w.writerow([n.get("coder") or s.get("coder_name", ""), key, folder] + mvals + pvals
-                       + [fmt_clock(n.get("t", 0)), round(float(n.get("t", 0)), 2), n.get("text", ""), listed]
+                       + [fmt_clock(n.get("t", 0)), round(float(n.get("t", 0)), 2), n.get("text", ""), listed, "; ".join(n.get("shots") or [])]
                        + [cell_value(c, (True if c["id"] in eff else None) if c["type"] == "bool" else vals.get(c["id"]), s) for c in cols]
                        + memo + [n.get("created", "")])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
@@ -770,6 +770,7 @@ videos.csv       One row per video: its metadata, your video properties, memo an
 coded_notes.csv  One row per coded moment (note): timestamp, note text and your codes.
 codebook.csv     What every column in your codes and video properties means (removed ones are listed as archived).
 codebook_changes.csv  Every change to the codebook: what, when, by whom, and how many notes used it.
+screenshots/     Frames saved while coding. coded_notes.csv's screenshots column names the ones attached to each note.
 
 To combine them, join coded_notes.csv to videos.csv on the video_file column
 (VLOOKUP / XLOOKUP in Excel, or merge() in R and pandas).
@@ -796,6 +797,10 @@ def build_zip() -> bytes:
         z.writestr("codebook.csv", build_codebook())
         z.writestr("codebook_changes.csv", build_codebook_log())
         z.writestr("README.txt", ZIP_GUIDE)
+        if shots_dir().is_dir():                           # the saved frames, for replicable write-ups
+            for f in sorted(shots_dir().rglob("*")):
+                if f.is_file() and f.suffix.lower() in (".jpg", ".png"):
+                    z.write(f, f.relative_to(DATA_DIR).as_posix())
     return buf.getvalue()
 
 
@@ -1207,6 +1212,64 @@ def import_coder_file(pkg: dict, force: bool = False) -> dict:
     return summary
 
 
+# ------------------------------------------------------------------ screenshots: saved frames, kept with the project
+def shots_dir() -> Path:
+    return DATA_DIR / "screenshots"
+
+
+def save_screenshot(key: str, t: float, data_url: str) -> dict:
+    """Save one video frame (a JPEG or PNG data URL from the browser) under coding_data/screenshots/<video>/."""
+    import base64
+    m = re.match(r"^data:image/(jpeg|png);base64,([A-Za-z0-9+/=\s]+)$", str(data_url or ""))
+    if not m:
+        raise ValueError("That isn't an image.")
+    raw = base64.b64decode(m[2])
+    ext = {"jpeg": ".jpg", "png": ".png"}[m[1]]
+    if not (raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG")):
+        raise ValueError("That isn't an image.")
+    if len(raw) > 12_000_000:
+        raise ValueError("That screenshot is too large.")
+    t = max(0.0, min(float(t), 86400.0))
+    p = resolve_video(key)
+    vid = str(_details(p).get("id", "")) if p else ""
+    folder = safe_name(vid or (Path(key).parent.name + "_" + Path(key).stem), 60)
+    d = shots_dir() / folder
+    d.mkdir(parents=True, exist_ok=True)
+    base = (f"{int(t // 3600)}h" if t >= 3600 else "") + f"{int(t % 3600 // 60):02d}m{t % 60:04.1f}s".replace(".", "_")   # e.g. 01m12_3s
+    name, n = base + ext, 2
+    while (d / name).exists():
+        name, n = f"{base}_{n}{ext}", n + 1
+    (d / name).write_bytes(raw)
+    shot = {"file": f"screenshots/{folder}/{name}", "t": round(t, 2), "at": time.strftime("%Y-%m-%d %H:%M:%S"), "by": me()}
+    state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False}).setdefault("shots", []).append(shot)
+    return shot
+
+
+def screenshot_path(rel: str):
+    """The file for a screenshot path, only if it really is inside this project's screenshots folder."""
+    base = shots_dir().resolve()
+    try:
+        f = (DATA_DIR / str(rel)).resolve()
+    except Exception:
+        return None
+    return f if f.is_file() and base in f.parents and f.suffix.lower() in (".jpg", ".png") else None
+
+
+def delete_screenshot(key: str, rel: str) -> bool:
+    v = state["videos"].get(key) or {}
+    before = len(v.get("shots", []))
+    v["shots"] = [x for x in v.get("shots", []) if x.get("file") != rel]
+    if len(v["shots"]) == before:
+        return False
+    for n in v.get("notes", []):
+        if rel in (n.get("shots") or []):
+            n["shots"] = [x for x in n["shots"] if x != rel]
+    f = screenshot_path(rel)
+    if f:
+        f.unlink(missing_ok=True)
+    return True
+
+
 def build_codebook_log() -> bytes:
     import io
     buf = io.StringIO()
@@ -1469,6 +1532,20 @@ INDEX_HTML = r'''<!doctype html>
   .tresult { border:1px solid var(--ok); color:var(--ink); background:color-mix(in srgb,var(--ok) 9%,transparent); border-radius:9px; padding:10px 12px; font-size:13px; }
   .tresult.bad { border-color:var(--bad); background:color-mix(in srgb,var(--bad) 8%,transparent); }
   .thow { font-size:13px; color:var(--muted); } .thow summary { cursor:pointer; } .thow li { margin:4px 0; }
+  .shotsp { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .shotsp small { color:var(--muted); font-size:12.5px; }
+  .shotchip { position:relative; display:inline-block; }
+  .shotchip img { height:46px; border-radius:5px; border:1px solid var(--line); display:block; }
+  .shotchip .x { position:absolute; top:-7px; right:-7px; width:20px; height:20px; padding:0; border-radius:50%; font-size:13px; line-height:1; background:var(--panel); }
+  .nshots { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .nshots img { height:54px; border-radius:5px; border:1px solid var(--line); display:block; }
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; }
+  .gallery figure { margin:0; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--sunk); }
+  .gallery img { width:100%; aspect-ratio:16/10; object-fit:cover; display:block; cursor:pointer; background:#000; }
+  .gallery figcaption { display:flex; justify-content:space-between; align-items:center; padding:2px 4px; }
+  .gallery figcaption button { padding:2px 6px; font:12px var(--mono); }
+  .screen.flash { animation:shotflash .35s ease-out; }
+  @keyframes shotflash { from { box-shadow:inset 0 0 0 400px rgba(255,255,255,.55); } }
   .ncoder { display:inline-block; margin-top:3px; font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:99px; padding:0 7px; }
   .blindnote { padding:6px 12px; font-size:12.5px; color:var(--muted); border-bottom:1px solid var(--line); background:var(--sunk); }
   .filters { margin-top:8px; font-size:13px; }
@@ -1666,6 +1743,7 @@ INDEX_HTML = r'''<!doctype html>
         <button id="bBack" title="Back (left arrow)">&minus;5s</button>
         <button id="bPlay" title="Play or pause (space)">Play</button>
         <button id="bFwd" title="Forward (right arrow)">+5s</button>
+        <button id="bShot" title="Save this frame as a screenshot (S, or Alt+S while typing). While you're writing a note, it attaches to that note.">Screenshot <kbd>S</kbd></button>
         <span class="mono" id="clock" title="Current time">0:00.0</span>
         <span class="sp"></span>
         <label title="Playback speed"><select id="speed"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></label>
@@ -1681,6 +1759,7 @@ INDEX_HTML = r'''<!doctype html>
         <div class="codebox">
           <div class="picker"><input type="text" id="codeSearch" autocomplete="off" placeholder="Add a code: browse, search or create (Alt+C)"><div class="dd" id="codeDD" hidden></div></div>
           <div class="applied" id="applied"></div>
+          <div class="shotsp" id="shotsPending" hidden></div>
           <div class="codes" id="fields"></div>
         </div>
         <div class="actions">
@@ -1708,7 +1787,7 @@ INDEX_HTML = r'''<!doctype html>
   <footer>
     <span id="exportWarn" class="exportwarn" role="alert" hidden></span>
     <span id="foot"></span><span class="sp"></span>
-    <span class="codeonly"><kbd>N</kbd> new note &middot; <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> seek &middot; <kbd>Alt</kbd>+<kbd>1</kbd>&ndash;<kbd>9</kbd> hotkey codes &middot; <kbd>Alt</kbd>+<kbd>C</kbd> find a code</span>
+    <span class="codeonly"><kbd>N</kbd> new note &middot; <kbd>S</kbd> screenshot (<kbd>Alt</kbd>+<kbd>S</kbd> while typing) &middot; <kbd>Space</kbd> play/pause &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> seek &middot; <kbd>Alt</kbd>+<kbd>1</kbd>&ndash;<kbd>9</kbd> hotkey codes &middot; <kbd>Alt</kbd>+<kbd>C</kbd> find a code</span>
   </footer>
 </div>
 <div id="toast"></div>
@@ -1995,7 +2074,7 @@ function newId() { const a = new Uint8Array(4); crypto.getRandomValues(a); retur
 function nextColor(list) { return PAL[list.filter(c => !c.parent).length % PAL.length]; }
 
 /* ---------------- composer ---------------- */
-function resetPending() { S.pending = { t:null, vals:{}, editing:null }; $("note").value = ""; $("codeSearch").value = ""; ddHide(); fillComposer(); }
+function resetPending() { S.pending = { t:null, vals:{}, editing:null, shots:[] }; $("note").value = ""; $("codeSearch").value = ""; ddHide(); fillComposer(); }
 /* number fields can have a range (Codebook > Note fields / Video properties), like Intensity 1 to 5 */
 const fmtN = x => String(+x);
 function rangeText(c) {
@@ -2024,6 +2103,24 @@ function renderComposer() {
   }).join("");
   fillComposer();
 }
+/* ---------------- screenshots ---------------- */
+const shotUrl = f => "/shot?f=" + encodeURIComponent(f) + "&t=" + encodeURIComponent(TOKEN);
+async function takeScreenshot() {
+  if (!S.cur || !v.videoWidth) { toast("Open a video first"); return; }
+  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  const t = v.currentTime, composing = S.pending.t != null || S.pending.editing != null || $("note").value.trim() !== "";
+  try {
+    const r = await api("/api/screenshot", { v:S.cur.key, t, data:c.toDataURL("image/jpeg", 0.9) });
+    (S.cur.shots = S.cur.shots || []).push(r.shot);
+    const scr = document.querySelector(".screen"); scr.classList.remove("flash"); void scr.offsetWidth; scr.classList.add("flash");
+    if (composing) { S.pending.shots = [...(S.pending.shots || []), r.shot.file]; if (S.pending.t == null) S.pending.t = t; fillComposer(); toast("Screenshot at " + fmt(t) + " attached to your note"); }
+    else toast("Screenshot saved at " + fmt(t) + " (in This video)");
+    renderVideoTab();
+  } catch (err) { toast(err.message); }
+}
+$("bShot").onclick = takeScreenshot;
+$("shotsPending").addEventListener("click", e => { const b = e.target.closest("[data-unshot]"); if (!b) return; S.pending.shots = (S.pending.shots || []).filter(f => f !== b.dataset.unshot); fillComposer(); });
 function renderApplied() {
   const byId = codeMap();
   $("applied").innerHTML = codes().filter(c => S.pending.vals[c.id] === true).map(c =>
@@ -2038,6 +2135,10 @@ function fillComposer() {
     if (el.type === "checkbox") el.checked = val === true; else el.value = val == null ? "" : val;
   });
   renderApplied();
+  const sp = p.shots || [];
+  $("shotsPending").hidden = !sp.length;
+  $("shotsPending").innerHTML = sp.map(f => `<span class="shotchip"><img src="${shotUrl(f)}" alt="Screenshot attached to this note"><button type="button" class="x" data-unshot="${esc(f)}" title="Detach from this note (the screenshot stays saved)">&times;</button></span>`).join("")
+    + (sp.length ? `<small>${sp.length} screenshot${sp.length === 1 ? "" : "s"} attached to this note</small>` : "");
   const ed = p.editing != null;
   $("editBadge").hidden = !ed; $("bDelete").hidden = !ed;
   if (ed) $("editBadge").textContent = "Editing the note at " + fmt(p.t);
@@ -2158,9 +2259,9 @@ $("codeDD").addEventListener("mousedown", e => {
 async function saveNote() {
   const p = S.pending, text = $("note").value.trim();
   if (!S.cur) return toast("Choose a video first");
-  if (!text && !Object.keys(p.vals).length) return toast("Write a note or tick a code first");
+  if (!text && !Object.keys(p.vals).length && !(p.shots || []).length) return toast("Write a note or tick a code first");
   const t = p.t == null ? v.currentTime : p.t;
-  const body = { v: S.cur.key, op: p.editing ? "update" : "add", note: { id: p.editing, t, text, vals: p.vals } };
+  const body = { v: S.cur.key, op: p.editing ? "update" : "add", note: { id: p.editing, t, text, vals: p.vals, shots: p.shots || [] } };
   try {
     const r = await api("/api/notes", body);
     S.cur.notes = r.notes; resetPending(); afterNotesChanged();
@@ -2192,7 +2293,7 @@ function renderNotes() {
   const chips = n => `<div class="tags">${codes().filter(c => n.vals[c.id] === true).map(c => `<span class="tag" style="--cc:${colorOf(c, byId)}" title="${esc(pathLabel(c, byId))}">${esc(c.name)}</span>`).join("")}</div>`;
   const head = `<tr><th>Time</th><th>Note</th><th>Codes</th>${fl.map(c => `<th title="${esc(c.definition || c.name)}">${esc(c.name)}${rangeText(c) ? ` <small class="rng">${esc(rangeText(c))}</small>` : ""}</th>`).join("")}<th></th></tr>`;
   const multi = !S.cur.blind && new Set(notes.map(n => n.coder)).size > 1;          // several coders: tag each note with its coder
-  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}${multi ? `<br><span class="ncoder">${esc(n.coder || "?")}</span>` : ""}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c${c.type === "number" ? " num" : ""}">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
+  const rows = notes.map(n => `<tr data-id="${n.id}"><td class="t"><button data-seek="${n.t}">${fmt(n.t)}</button></td><td class="n">${esc(n.text)}${(n.shots || []).length ? `<div class="nshots">${n.shots.map(f => `<a href="${shotUrl(f)}" target="_blank" rel="noopener" title="Open full size"><img src="${shotUrl(f)}" alt="Screenshot from this moment"></a>`).join("")}</div>` : ""}${multi ? `<br><span class="ncoder">${esc(n.coder || "?")}</span>` : ""}</td><td class="cc">${chips(n)}</td>${fl.map(c => `<td class="c${c.type === "number" ? " num" : ""}">${cellText(c, n.vals[c.id])}</td>`).join("")}<td><button data-edit="${n.id}">Edit</button></td></tr>`).join("");
   $("notesWrap").innerHTML = (S.cur.blind ? `<div class="blindnote">Blind coding: showing only your notes (${esc(S.settings.coder_name || "")}). Turn it off under Coding as &gt; Team.</div>` : "") + `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
   fillComposer(); highlightNow();
 }
@@ -2201,7 +2302,7 @@ $("notesWrap").addEventListener("click", e => {
   const ed = e.target.closest("[data-edit]"); if (!ed) return;
   const n = S.cur.notes.find(x => x.id === ed.dataset.edit); if (!n) return;
   v.pause(); v.currentTime = n.t;
-  S.pending = { t:n.t, vals:{ ...n.vals }, editing:n.id }; $("note").value = n.text; fillComposer(); $("note").focus();
+  S.pending = { t:n.t, vals:{ ...n.vals }, editing:n.id, shots:[...(n.shots || [])] }; $("note").value = n.text; fillComposer(); $("note").focus();
 });
 
 /* ---------------- transcript + video tab ---------------- */
@@ -2243,6 +2344,14 @@ async function savePropsFor(d, key, vals) {
     renderLibrary(); toast("Properties saved");
   } catch (err) { toast(err.message); }
 }
+$("videoTab").addEventListener("click", async e => {
+  const sk = e.target.closest("[data-seekshot]"); if (sk) { v.currentTime = +sk.dataset.seekshot; return; }
+  const del = e.target.closest("[data-delshot]"); if (!del || !S.cur) return;
+  if (!confirm("Delete this screenshot? It's removed from any note it's attached to.")) return;
+  const r = await api("/api/screenshot-delete", { v:S.cur.key, file:del.dataset.delshot });
+  S.cur.shots = r.shots; S.cur.notes = r.notes; S.pending.shots = (S.pending.shots || []).filter(f => f !== del.dataset.delshot);
+  renderVideoTab(); renderNotes(); fillComposer(); toast("Screenshot deleted");
+});
 function renderVideoTab() {
   const d = S.cur; if (!d) { $("videoTab").innerHTML = ""; return; }
   const m = d.meta, sel = new Set(S.settings.metadata_fields || []);
@@ -2259,6 +2368,8 @@ function renderVideoTab() {
   <div class="fld2"><span>Video properties</span><small>Describe the video as a whole. These save automatically and go in videos.csv.</small></div>
   <div class="codes" id="propBox">${S.properties.map(propControl).join("") || `<span style="color:var(--muted)">No properties yet.</span>`}</div>
   <div><button id="vtProps" class="ghost" type="button">Add or edit properties...</button></div>
+  <div class="fld2"><span>Screenshots${(d.shots || []).length ? " (" + d.shots.length + ")" : ""}</span><small>Frames you saved with <kbd>S</kbd>. Click one to jump to it. They're kept in coding_data/screenshots and included in the zip download.</small></div>
+  <div class="gallery">${(d.shots || []).slice().sort((a, b) => a.t - b.t).map(x => `<figure><img src="${shotUrl(x.file)}" alt="Screenshot at ${fmt(x.t)}" data-seekshot="${x.t}"><figcaption><button type="button" class="ghost" data-seekshot="${x.t}">${fmt(x.t)}</button><button type="button" class="ghost" data-delshot="${esc(x.file)}" title="Delete this screenshot">&times;</button></figcaption></figure>`).join("") || `<span style="color:var(--muted)">None yet. Press S while watching to save the frame.</span>`}</div>
   <dl><dt>File</dt><dd><code>${esc(d.key)}</code></dd></dl>
   <label class="fld2"><span>Your overall memo for this video</span><textarea id="memo" rows="6" placeholder="Anything about the video as a whole. It goes in videos.csv.">${esc(d.memo)}</textarea></label>
   <label><input type="checkbox" id="done" ${d.done ? "checked" : ""}> I'm finished coding this video</label>`;
@@ -2286,6 +2397,7 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (e.altKey && e.code === "KeyC") { e.preventDefault(); $("codeSearch").focus(); return; }
+  if (e.altKey && e.code === "KeyS") { e.preventDefault(); takeScreenshot(); return; }          // works while typing a note
   if (e.target === $("note")) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); saveNote(); }
     else if (e.key === "Escape") { e.preventDefault(); cancelNote(); }
@@ -2293,6 +2405,7 @@ document.addEventListener("keydown", e => {
   }
   if (typing || e.metaKey || e.ctrlKey) return;
   if (e.key === "n" || e.key === "N") { e.preventDefault(); startNote(); }
+  else if (e.key === "s" || e.key === "S") { e.preventDefault(); takeScreenshot(); }
   else if (e.key === " ") { e.preventDefault(); togglePlay(); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); seekBy(-S.settings.seek_step); }
   else if (e.key === "ArrowRight") { e.preventDefault(); seekBy(S.settings.seek_step); }
@@ -2819,6 +2932,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB_DIR / u.path[5:]).read_bytes(), WEB_FILES[u.path[5:]])
         if not self._authed(q):
             return self._json({"error": "unauthorized"}, 403)
+        if u.path == "/shot":
+            f = screenshot_path((q.get("f") or [""])[0])
+            return self._serve_file(f) if f else self._json({"error": "not found"}, 404)
         if u.path == "/media":
             p = resolve_video((q.get("v") or [""])[0])
             return self._serve_file(p) if p else self._json({"error": "not found"}, 404)
@@ -2858,7 +2974,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"key": key, "meta": full_meta(p, library_root().resolve()),
                                    "captions": captions_for(p), "notes": visible_notes(v),
                                    "memo": v.get("memo", ""), "done": done_for(v, me()), "props": props_for(v, me()),
-                                   "blind": bool(state["settings"].get("blind_coding"))})
+                                   "blind": bool(state["settings"].get("blind_coding")),
+                                   "shots": [x for x in v.get("shots", []) if not state["settings"].get("blind_coding") or x.get("by") == me()]})
             if u.path == "/api/export":
                 return self._send(200, build_export(), "text/csv; charset=utf-8")
             if u.path == "/api/export-videos":
@@ -2883,7 +3000,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "unauthorized"}, 403)
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            cap = 80_000_000 if urlparse(self.path).path == "/api/import-coder" else 2_000_000   # coder files can be large
+            cap = 80_000_000 if urlparse(self.path).path in ("/api/import-coder", "/api/screenshot") else 2_000_000   # coder files, images
             body = json.loads(self.rfile.read(min(n, cap)) or b"{}")
         except Exception:
             return self._json({"error": "bad json"}, 400)
@@ -2921,8 +3038,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not resolve_video(key):
                     return self._json({"error": "video not found"}, 404)
                 v = state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False})
+                allowed = {x.get("file") for x in v.get("shots", [])}
+                shots = [f for f in ((body.get("note") or {}).get("shots") or []) if f in allowed][:20]
                 if op == "add":
                     note = clean_note(body.get("note") or {})
+                    note["shots"] = shots
                     v["notes"].append(note)
                 elif op in ("update", "delete"):
                     nid = str((body.get("note") or {}).get("id", ""))
@@ -2934,6 +3054,7 @@ class Handler(BaseHTTPRequestHandler):
                         note = existing
                     else:
                         note = clean_note(body["note"], existing)
+                        note["shots"] = shots
                 else:
                     return self._json({"error": "bad op"}, 400)
                 save_state()
@@ -2962,6 +3083,20 @@ class Handler(BaseHTTPRequestHandler):
                     out = apply_schema(body)                # only changes what was sent; logs and archives
                 save_state()
                 return self._json(out)
+            if path in ("/api/screenshot", "/api/screenshot-delete"):
+                key = str(body.get("v", ""))
+                if not resolve_video(key):
+                    return self._json({"error": "video not found"}, 404)
+                if path == "/api/screenshot-delete":
+                    ok = delete_screenshot(key, str(body.get("file", "")))
+                    save_state()
+                    return self._json({"ok": ok, "shots": state["videos"].get(key, {}).get("shots", []), "notes": visible_notes(state["videos"].get(key, {}))})
+                try:
+                    shot = save_screenshot(key, body.get("t", 0), body.get("data", ""))
+                except (ValueError, TypeError) as e:
+                    return self._json({"error": str(e)}, 400)
+                save_state()
+                return self._json({"shot": shot})
             if path == "/api/import-coder":
                 try:
                     out = import_coder_file(body.get("file"), force=bool(body.get("force")))

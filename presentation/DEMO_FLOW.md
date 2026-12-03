@@ -29,7 +29,7 @@ Each part answers one piece of the problem slide: collecting, coding, comparing.
 2. Play it. When he says "Jim Crow", press **N**: the video pauses and the time is captured.
 3. Type a short note, e.g. *"Historical analogy casts the bill as voter suppression."*
 4. In **Add a code**, click **▸ Polarizing rhetoric**, then **▸ Moralization**, then **Fairness / cheating**. Set **Intensity** to 4.
-5. Press **Enter**. Point at the new row: time, note and code tag, saved automatically.
+5. Click **Screenshot** (or **Alt+S**; plain S would type into the note) to attach the exact frame, then click back in the note and press **Enter**. Point at the new row: time, note, code tag and screenshot, all saved on this computer (the replicability point from slide 4).
 
 ### 3. Analyze: 1:30–2:35 (answers "comparing codes across groups"; shows key decision 3)
 1. Click **Analyze** → **Compare groups**. Set **Compare by** to **Apparent political lean**.
