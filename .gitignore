@@ -1,6 +1,7 @@
 # OS / editor
 .DS_Store
 Icon?
+.Rhistory
 
 # Python
 .venv/
@@ -21,9 +22,6 @@ __pycache__/
 # Browser login cookies: never commit
 **/browser-profile/
 
-# Duplicate copy left from unzipping
-coding-desk/coding-desk/
-
 # Symlink to a local ffmpeg binary inside .venv
 **/.tools/
 
@@ -34,3 +32,5 @@ coding-desk/coding-desk/
 coding-desk/app_settings.json
 # Generated test data (rebuild with coding-desk/tools/make_stress_corpus.py)
 coding-desk/projects/stress_test/
+# Backups the rename tool makes before changing coding_data.json
+**/coding_data.before-rename-*.json
