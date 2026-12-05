@@ -51,6 +51,12 @@ def blocked_help():
         subprocess.run(["open", PRIVACY])
 
 
+def open_browser():
+    """Open Coding Desk in Chrome if it's installed (video playback is tested there), else the default browser."""
+    if subprocess.run(["open", "-a", "Google Chrome", URL], capture_output=True).returncode != 0:
+        subprocess.run(["open", URL])
+
+
 def run(cmd, **kw) -> bool:
     with open(LOG, "a") as log:
         return subprocess.run(cmd, stdout=log, stderr=log, cwd=DIR, **kw).returncode == 0
@@ -64,7 +70,7 @@ def main():
     except PermissionError:
         blocked_help(); return 1
     if running():                                     # already open: just bring it back
-        subprocess.run(["open", URL]); return 0
+        open_browser(); return 0
     ok_venv = VENV_PY.exists() and subprocess.run([str(VENV_PY), "-c", "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)"],
                                                   capture_output=True).returncode == 0
     if not ok_venv:
@@ -82,10 +88,11 @@ def main():
     note("Starting Coding Desk...")
     with open(LOG, "a") as log:
         subprocess.Popen([str(VENV_PY), str(DIR / "coding_desk.py")], cwd=DIR, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
-                         start_new_session=True)       # keeps running after this launcher exits
+                         start_new_session=True,       # keeps running after this launcher exits
+                         env={**os.environ, "CD_NO_BROWSER": "1"})   # this launcher opens the browser, not the server
     for _ in range(80):
         if running():
-            return 0                                  # coding_desk.py opens the browser itself
+            open_browser(); return 0
         time.sleep(0.25)
     if "Operation not permitted" in LOG.read_text(errors="replace")[-3000:]:
         blocked_help()
