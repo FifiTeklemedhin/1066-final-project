@@ -18,7 +18,7 @@
     { el: () => document.querySelector("#codeSearch").closest(".picker"), title: "Tag it with codes", text: "Search, or <kbd>▸</kbd> to open sub-codes.", before: () => setMode("code"), pos: "right" },
     { el: "#bSave", title: "Save", text: "<kbd>Enter</kbd> works too.", before: () => setMode("code"), pos: "top" },
     { el: "#right", title: "Your notes", text: "Click a time to jump back to it.", before: () => setMode("code"), pos: "left" },
-    { el: "#btnCodebook", title: "Your codes", text: "Create and nest them here.", before: () => setMode("code") },
+    { el: "#btnSettings", title: "Your codes", text: "Settings > Annotations: create and nest them there.", before: () => setMode("code") },
     { el: "#modeAnalyze", title: "3 · Analyze", text: "See patterns across videos.", click: true, act: "Click Analyze" },
     { el: "#analyze .an-nav", title: "Pick a chart", text: "Click any number to read the moments behind it.", before: () => setMode("analyze"), pos: "right" },
     { el: "#dlMenu", title: "Export", text: "Spreadsheets for Excel, R or Stata." },

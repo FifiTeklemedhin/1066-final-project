@@ -591,7 +591,7 @@ def cell_value(col, val, settings):
 
 
 def fixed_headers():
-    return {"coder", "coders", "properties_by", "finished_by", "video_folder", "video_file", "screenshots", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "noted_at",
+    return {"coder", "coders", "properties_by", "finished_by", "video_folder", "video_file", "screenshots", "timestamp", "timestamp_sec", "note", "codes", "video_memo", "video_memo_by_coder", "noted_at",
             "status", "notes_count"} | set(META_KEYS)
 
 
@@ -701,18 +701,18 @@ def build_export() -> bytes:
             mvals = [fm.get(k, "") for k in sel]
             vp = v.get("props", {})
             pvals = [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
-        memo = [v.get("memo", "")] if flat else []
+        memo = [memo_for(v, primary_coder(v))] if flat else []
         if not notes:
-            w.writerow([v.get("props_by", ""), key, folder] + mvals + pvals + ["", "", "(no notes)", "", ""]
+            w.writerow([v.get("props_by", "").lower(), key, folder] + mvals + pvals + ["", "", "(no notes)", "", ""]
                        + [cell_value(c, None, s) for c in cols] + memo + [""])
         for n in notes:
             vals = n.get("vals", {})
             direct, eff = applied_codes(vals, by_id, anc, rollup)
             listed = "; ".join(paths[c["id"]] for c in cols if c["id"] in direct)
-            w.writerow([n.get("coder") or s.get("coder_name", ""), key, folder] + mvals + pvals
+            w.writerow([(n.get("coder") or s.get("coder_name", "")).lower(), key, folder] + mvals + pvals
                        + [fmt_clock(n.get("t", 0)), round(float(n.get("t", 0)), 2), n.get("text", ""), listed, "; ".join(n.get("shots") or [])]
                        + [cell_value(c, (True if c["id"] in eff else None) if c["type"] == "bool" else vals.get(c["id"]), s) for c in cols]
-                       + memo + [n.get("created", "")])
+                       + ([memo_for(v, n.get("coder") or s.get("coder_name", ""))] if flat else []) + [n.get("created", "")])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
@@ -744,7 +744,7 @@ def build_videos_export(max_videos=None):
         tagged.append(name)
     buf = io.StringIO()
     w = SafeCSV(buf)
-    w.writerow(["video_file", "video_folder", "coders"] + sel + prop_headers(props) + ["properties_by", "video_memo", "status", "finished_by", "notes_count"] + tagged)
+    w.writerow(["video_file", "video_folder", "coders"] + sel + prop_headers(props) + ["properties_by", "video_memo", "video_memo_by_coder", "status", "finished_by", "notes_count"] + tagged)
     for key in keys:
         v = state["videos"].get(key, {})
         notes = v.get("notes", [])
@@ -755,18 +755,18 @@ def build_videos_export(max_videos=None):
         status = "finished" if v.get("done") else ("in progress" if notes else "not started")
         vp = v.get("props", {})
         coders = sorted({n.get("coder") or "" for n in notes} - {""}, key=str.lower)
-        w.writerow([key, str(Path(key).parent.as_posix()), "; ".join(coders)]
+        w.writerow([key, str(Path(key).parent.as_posix()), "; ".join(c.lower() for c in coders)]
                    + [fm.get(k, "") for k in sel]
                    + [cell_value(pr, vp.get(pr["id"]), s) for pr in props]
-                   + [v.get("props_by", "") if vp else "", v.get("memo", ""), status,
-                      "; ".join(c for c in sorted(set(coders_of(v)) | set(v.get("done_by") or {}), key=str.lower) if done_for(v, c)), len(notes)]
+                   + [v.get("props_by", "").lower() if vp else "", v.get("memo", ""), memos_by_coder(v), status,
+                      "; ".join(c.lower() for c in sorted(set(coders_of(v)) | set(v.get("done_by") or {}), key=str.lower) if done_for(v, c)), len(notes)]
                    + [sum(1 for n in notes if c["id"] in applied_codes(n.get("vals", {}), by_id, anc, rollup)[1]) for c in bools])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
 ZIP_GUIDE = """Coding Desk export
 ==================
-videos.csv       One row per video: its metadata, your video properties, memo and progress.
+videos.csv       One row per video: its metadata, your video properties, memos (video_memo_by_coder has every coder's) and progress.
 coded_notes.csv  One row per coded moment (note): timestamp, note text and your codes.
 codebook.csv     What every column in your codes and video properties means (removed ones are listed as archived).
 codebook_changes.csv  Every change to the codebook: what, when, by whom, and how many notes used it.
@@ -1037,6 +1037,27 @@ def set_props(v, coder, vals):
         v.setdefault("reliability", {}).setdefault(coder, {})["props"] = vals
 
 
+def memo_for(v, coder) -> str:
+    """Each coder writes their own overall memo. Older projects kept one memo per video: it belongs to the primary coder."""
+    if coder in (v.get("memo_by") or {}):
+        return v["memo_by"][coder]
+    return v.get("memo", "") if primary_coder(v) in ("", coder) else ""
+
+
+def set_memo(v, coder, text: str):
+    v.setdefault("memo_by", {})[coder] = text
+    if primary_coder(v) in ("", coder):
+        v["memo"] = text                              # the primary coder's memo stays in "memo", as before
+
+
+def memos_by_coder(v) -> str:
+    """Every coder's memo for videos.csv, labelled: "coder a: ... | coder b: ..."."""
+    out = {c: t for c, t in (v.get("memo_by") or {}).items() if c and t}
+    if v.get("memo") and primary_coder(v) not in out:
+        out.setdefault(primary_coder(v), v["memo"])
+    return " | ".join(f"{c.lower() or 'unnamed'}: {t}" for c, t in sorted(out.items(), key=lambda x: x[0].lower()))
+
+
 def done_for(v, coder) -> bool:
     if coder in (v.get("done_by") or {}):
         return bool(v["done_by"][coder])
@@ -1084,11 +1105,11 @@ def build_coder_file(coder: str = None) -> dict:
     for key, v in state["videos"].items():
         mine = [n for n in v.get("notes", []) if (n.get("coder") or "") == coder]
         props, done = props_for(v, coder), done_for(v, coder)
-        if not (mine or props or done):
+        if not (mine or props or done or memo_for(v, coder)):
             continue
         p = resolve_video(key)
         info = _details(p) if p else {}
-        videos.append({"key": key, "video_id": str(info.get("id", "")), "notes": mine, "props": props, "done": done})
+        videos.append({"key": key, "video_id": str(info.get("id", "")), "notes": mine, "props": props, "done": done, "memo": memo_for(v, coder)})
     name = next((x["name"] for x in list_projects() if x["id"] == PROJECT), PROJECT)
     return {"format": "coding-desk-coder-file", "version": 1, "coder": coder, "project": name,
             "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"), "codebook": {"columns": state["columns"], "properties": state["properties"]},
@@ -1206,6 +1227,8 @@ def import_coder_file(pkg: dict, force: bool = False) -> dict:
             set_props(v, coder, props)
         if "done" in pv:
             set_done(v, coder, bool(pv["done"]))
+        if isinstance(pv.get("memo"), str):
+            set_memo(v, coder, pv["memo"][:20000])
     summary = {"at": now, "by": me(), "coder": coder, "videos": matched, "notes": n_notes, "replaced": replaced,
                "missing": len(missing), "missing_examples": missing[:5], "codes_added": len(added) + len(added_props)}
     state.setdefault("imports", []).append(summary)
@@ -1276,7 +1299,7 @@ def build_codebook_log() -> bytes:
     w = SafeCSV(buf)
     w.writerow(["when", "who", "action", "what", "item", "from", "to", "used_in", "item_id"])
     for e in state["codebook_log"]:
-        w.writerow([e.get("at", ""), e.get("by", ""), e.get("action", ""), e.get("kind", ""), e.get("item", ""), e.get("from", ""), e.get("to", ""),
+        w.writerow([e.get("at", ""), e.get("by", "").lower(), e.get("action", ""), e.get("kind", ""), e.get("item", ""), e.get("from", ""), e.get("to", ""),
                     e.get("used_in", ""), e.get("item_id", "")])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
@@ -1393,8 +1416,14 @@ INDEX_HTML = r'''<!doctype html>
   header .tourbtn { width:32px; height:32px; padding:0; border-radius:50%; font-weight:700; color:var(--chan); }
   header .who .edit { color:var(--chan); font-weight:600; margin-left:4px; }
   .grid { display:grid; grid-template-columns:260px minmax(330px,430px) minmax(380px,1fr); gap:12px; padding:12px; min-height:0; }
-  .grid.nolib { grid-template-columns:minmax(330px,430px) minmax(380px,1fr); }
-  .grid.nolib #lib { display:none; }
+  .grid.nolib { grid-template-columns:38px minmax(330px,430px) minmax(380px,1fr); }
+  .libhd { display:flex; align-items:center; justify-content:space-between; padding:6px 8px 0 12px; font-weight:650; }
+  .libtog { padding:2px 9px; font-size:16px; line-height:1.2; }
+  .librail { display:none; }
+  .grid.nolib #lib > :not(.librail) { display:none; }
+  .grid.nolib .librail { display:flex; flex-direction:column; align-items:center; gap:10px; flex:1; border:0; background:none; padding:10px 0; cursor:pointer; color:var(--muted); font-weight:650; }
+  .grid.nolib .librail:hover { color:var(--ink); }
+  .librail .vlab { writing-mode:vertical-rl; letter-spacing:.04em; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; min-height:0; display:flex; flex-direction:column; }
   .card > .hd { padding:10px 12px; border-bottom:1px solid var(--line); font-weight:650; display:flex; gap:8px; align-items:center; }
   .scroll { overflow:auto; min-height:0; flex:1; }
@@ -1508,13 +1537,14 @@ INDEX_HTML = r'''<!doctype html>
   .tag { --cc:#7a8794; display:inline-block; max-width:100%; font-size:12px; line-height:1.35; padding:2px 7px 2px 6px; border-radius:4px;
          border-left:3px solid var(--cc); background:color-mix(in srgb,var(--cc) 13%,transparent); color:var(--ink); overflow-wrap:anywhere; }
   .tag:hover { background:color-mix(in srgb,var(--cc) 24%,transparent); }
-  .colrow.code { grid-template-columns:38px minmax(0,1.3fr) 124px auto; align-items:center; }
+  .colrow.code { grid-template-columns:24px 38px minmax(170px,1fr) auto minmax(0,max-content); align-items:center; }
   .colrow.code .def { grid-column:1 / -1; }
   .colrow.code input[type=color] { width:34px; height:34px; padding:2px; border-radius:7px; cursor:pointer; background:var(--sunk); border:1px solid var(--line); }
   .colrow.code.child input[type=color] { opacity:.65; }
   .colrow .btns { flex-wrap:wrap; justify-content:flex-end; }
   .dsub { padding:10px 18px 0; color:var(--muted); font-size:13px; }
   #dlgCols .db { max-height:50vh; }
+  #dlgCols { width:min(1040px,96vw); }
   .hh { font-size:14px; margin:4px 0 0; }
   .histrow { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:var(--sunk); }
   .histrow small { display:block; color:var(--muted); font-size:12px; }
@@ -1547,6 +1577,8 @@ INDEX_HTML = r'''<!doctype html>
   .screen.flash { animation:shotflash .35s ease-out; }
   @keyframes shotflash { from { box-shadow:inset 0 0 0 400px rgba(255,255,255,.55); } }
   .ncoder { display:inline-block; margin-top:3px; font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:99px; padding:0 7px; }
+  .followbar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 12px; font-size:12.5px; color:var(--muted); border-bottom:1px solid var(--line); background:var(--sunk); }
+  .followbar[hidden] { display:none; } .followbar button { padding:2px 10px; font-size:12px; }
   .blindnote { padding:6px 12px; font-size:12.5px; color:var(--muted); border-bottom:1px solid var(--line); background:var(--sunk); }
   .filters { margin-top:8px; font-size:13px; }
   .filters summary { cursor:pointer; color:var(--muted); }
@@ -1589,6 +1621,39 @@ INDEX_HTML = r'''<!doctype html>
   .collect .body { padding:16px 18px 18px; display:grid; gap:12px; }
   .collect label.big { font-weight:650; }
   .collect textarea { min-height:110px; font:13.5px/1.5 var(--mono); }
+  .shub { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .shub button { display:grid; gap:2px; text-align:left; padding:10px 12px; }
+  .shub small { color:var(--muted); font-weight:400; font-size:12.5px; }
+  .helpq { width:22px; height:22px; border-radius:50%; padding:0; font-size:13px; font-weight:700; margin-left:6px; vertical-align:middle; line-height:1; }
+  .thowpop { margin:12px 18px 0; padding:10px 14px; border:1px solid var(--line); border-radius:9px; background:var(--sunk); font-size:13.5px; }
+  .thowpop ol { margin:6px 0 0; padding-left:20px; display:grid; gap:4px; }
+  .addsub { justify-self:start; border:1.5px dashed var(--mark); background:color-mix(in srgb,var(--mark) 8%,transparent); color:var(--mark); font-weight:650; font-size:13px; padding:7px 14px; border-radius:8px; }
+  .addsub:hover { background:color-mix(in srgb,var(--mark) 16%,transparent); }
+  .colrow .btns button:disabled { opacity:.35; cursor:default; }
+  .colrow .btns button { white-space:nowrap; font-size:12.5px; }
+  .colrow .btns .subbtn { color:var(--mark); border-color:var(--mark); font-weight:650; }
+  .colrow .tog { width:24px; height:24px; padding:0; border:0; background:none; cursor:pointer; color:var(--muted); font-size:13px; }
+  .colrow .tog.none { visibility:hidden; }
+  .colrow .kids { font-size:12px; color:var(--muted); white-space:nowrap; }
+  .colrow select.hk { width:auto; font:12px/1.2 var(--mono); padding:3px 6px; border-radius:6px; color:var(--muted); background:var(--panel); border:1px solid var(--line); }
+  .colrow select.hk.set { color:var(--ink); border-color:var(--ink); }
+  .chead h2 { margin:0 0 4px; font-size:20px; }
+  .cgroups { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; font-size:13.5px; }
+  .cgroup { border:1px solid var(--line); border-radius:9px; padding:8px 12px 12px; margin:0; display:grid; gap:9px; align-content:start; }
+  .cgroup legend { font-weight:650; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding:0 4px; }
+  .cgroup label { display:flex; gap:8px; align-items:flex-start; }
+  .cgroup input[type=checkbox] { margin-top:3px; }
+  .cgroup .num { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .cgroup .num input, .cgroup .num select { width:auto; max-width:120px; }
+  .cgroup input[type=number] { width:80px; }
+  .cgroup small { display:block; color:var(--muted); font-size:12.5px; }
+  .cfail { margin:0 18px 16px; border:1px solid var(--line); border-radius:9px; padding:8px 12px; font-size:13.5px; }
+  .cfail summary { cursor:pointer; font-weight:650; }
+  .cfail p { margin:8px 0 4px; } .cfail ol { margin:4px 0 4px; padding-left:22px; display:grid; gap:3px; }
+  .cpop { width:min(460px,92vw); }
+  .cpop .dh { display:flex; justify-content:space-between; align-items:center; }
+  .cpop .dh .x { border:0; background:none; font-size:20px; line-height:1; padding:0 4px; cursor:pointer; color:var(--muted); }
+  .cpop .db p { margin:0; }
   .copts { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:10px 24px; font-size:13.5px; }
   .copts label { display:flex; gap:8px; align-items:flex-start; }
   .copts input[type=checkbox] { margin-top:3px; }
@@ -1621,9 +1686,6 @@ INDEX_HTML = r'''<!doctype html>
     <h1>Coding Desk</h1>
     <label class="proj" title="Each project has its own videos and coding"><span class="sr">Project</span><select id="projSel"></select></label>
     <div class="seg" role="tablist" aria-label="Mode"><button id="modeCollect" type="button" role="tab">Collect</button><button id="modeCode" type="button" role="tab" class="on">Code</button><button id="modeAnalyze" type="button" role="tab">Analyze</button></div>
-    <button id="btnLib" class="codeonly" title="Show or hide the video list">Videos</button>
-    <button id="btnPrev" class="codeonly" title="Previous video">&lsaquo;</button>
-    <button id="btnNext" class="codeonly" title="Next video">&rsaquo;</button>
     <span class="sp"></span>
     <button class="who" id="btnWho" type="button" title="Your name, blind coding, and sharing or merging coders' work">Coding as <strong id="coder"></strong> <span class="edit">Team</span></button>
     <details class="menu" id="dlMenu"><summary>Download</summary><div class="items">
@@ -1633,15 +1695,15 @@ INDEX_HTML = r'''<!doctype html>
       <button id="dlBookLog" type="button">Codebook history (CSV)<small>Every change: what, when, who</small></button>
       <button id="dlAll" type="button">Everything (zip)<small>All three, plus a short guide to joining them</small></button>
     </div></details>
-    <button id="btnCodebook">Codebook</button>
-    <button id="btnMeta">Metadata</button>
     <button id="btnSettings">Settings</button>
+    <button id="btnQuit" type="button" class="ghost" title="Stop Coding Desk. Your work is already saved.">Quit</button>
     <button id="btnTour" class="tourbtn" type="button" title="Take the tour" aria-label="Take the tour">?</button>
   </header>
 
   <div class="collect" id="collect" hidden>
     <div class="wrap">
-      <p class="intro">Paste links and Coding Desk saves each video with its details, captions and (if you like) comments. New videos show up in the Code tab automatically. Everything stays on this computer.</p>
+      <div class="chead"><h2>Video Collectors</h2>
+      <p class="intro">Coding Desk downloads YouTube and TikTok videos with their details, captions and comments. New videos show up in the Code tab automatically. All data is saved on this computer.</p></div>
       <div class="banner" id="cBanner" hidden role="alert"></div>
       <div class="banner info" id="cLibNote" hidden></div>
       <section class="card">
@@ -1652,17 +1714,24 @@ INDEX_HTML = r'''<!doctype html>
         <div class="body" data-form="tiktok">
           <label class="big" for="ttUrls">TikTok links, one per line</label>
           <textarea id="ttUrls" placeholder="https://www.tiktok.com/@username/video/1234567890&#10;https://www.tiktok.com/@username&#10;https://www.tiktok.com/tag/midterms2026&#10;https://vm.tiktok.com/AbCdEf/"></textarea>
-          <small class="chint">Works with a video, a profile, a hashtag page, a collection, a sound page, or a vm.tiktok.com short link.</small>
-          <div class="copts">
-            <label><input type="checkbox" id="ttCaptions"><span>Also save captions when TikTok provides them<small>Many videos have none; you'll still get the caption text.</small></span></label>
-            <label><input type="checkbox" id="ttSkip" checked><span>Skip videos I've already collected<small>Safe to re-run the same list.</small></span></label>
-            <label><input type="checkbox" id="ttComments"><span>Also collect comments<small>Opens a separate Chrome window. The first time, log in to TikTok there (use a research account, not your personal one).</small></span></label>
-            <label><input type="checkbox" id="ttCookies"><span>Use my Chrome login to reduce blocking<small>Off by default. Reads cookies from Chrome on this computer only. May ask for your computer password.</small></span></label>
-            <div class="num"><span>Max comments per video</span><input type="number" id="ttMaxc" value="200" min="1" max="5000"></div>
-            <div class="num"><span>Max videos per profile or tag page</span><input type="number" id="ttLimit" value="30" min="1" max="500"></div>
-            <div class="num"><span>Pause between videos (seconds)</span><input type="number" id="ttDelay" value="3" min="1" max="30"></div>
+          <small class="chint">A video, profile, hashtag, collection, sound page or vm.tiktok.com link.</small>
+          <div class="cgroups">
+            <fieldset class="cgroup"><legend>General</legend>
+              <label><input type="checkbox" id="ttSkip" checked><span>Skip videos already collected</span></label>
+              <div class="num"><span>Max videos per profile or tag</span><input type="number" id="ttLimit" value="30" min="1" max="500"></div>
+              <div class="num"><span>Pause between videos (sec)</span><input type="number" id="ttDelay" value="3" min="1" max="30"></div>
+            </fieldset>
+            <fieldset class="cgroup"><legend>Captions</legend>
+              <label><input type="checkbox" id="ttCaptions"><span>Save captions when available<small>Many TikToks have none.</small></span></label>
+            </fieldset>
+            <fieldset class="cgroup"><legend>Comments</legend>
+              <label><input type="checkbox" id="ttComments" data-pop="popTtComments"><span>Collect comments</span></label>
+              <div class="num"><span>Max comments per video</span><input type="number" id="ttMaxc" value="200" min="1" max="5000"></div>
+            </fieldset>
+            <fieldset class="cgroup"><legend>Login</legend>
+              <label><input type="checkbox" id="ttCookies" data-pop="popTtCookies"><span>Use my Chrome login to reduce blocking</span></label>
+            </fieldset>
           </div>
-          <details><summary>If downloads keep failing</summary><p class="chint">TikTok often blocks automated requests and changes its site without notice. Try, in order: (1) tick the Chrome login box; (2) raise the pause to 6&ndash;10 seconds; (3) quit and start Coding Desk again, answering y to update the downloader; (4) collect fewer videos at once. For comments: if the Chrome window shows a puzzle or login prompt, solve it there, then start again; finished videos are skipped.</p></details>
         </div>
         <div class="body" data-form="youtube" hidden>
           <label class="big" for="ytUrls">YouTube links, one per line</label>
@@ -1673,21 +1742,28 @@ INDEX_HTML = r'''<!doctype html>
             <span>up to</span><input type="number" id="ytN" value="20" min="1" max="200">
             <label><input type="checkbox" id="ytByDate"> newest first</label>
           </div>
-          <div class="copts">
-            <label><input type="checkbox" id="ytCaptions" checked><span>Also save captions and a plain-text transcript<small>Uses YouTube's own captions, including auto-generated ones.</small></span></label>
-            <div class="num"><span>Caption languages</span><input type="text" id="ytLangs" value="en" style="width:90px"></div>
-            <label><input type="checkbox" id="ytComments"><span>Also collect comments<small>Saved to comments.csv and to each video's folder. No login needed.</small></span></label>
-            <div class="num"><span>Max comments per video</span><input type="number" id="ytMaxc" value="200" min="1" max="10000"></div>
-            <div class="num"><span>Which comments</span><select id="ytSort"><option value="top">Top (most popular first)</option><option value="new">Newest first</option></select></div>
-            <label><input type="checkbox" id="ytReplies"><span>Include replies<small>Up to 20 per comment. Counts toward the max above.</small></span></label>
-            <div class="num"><span>Video quality</span><select id="ytQuality"><option value="720">Up to 720p</option><option value="480">Up to 480p</option><option value="360">360p (smallest)</option></select></div>
-            <div class="num"><span>Skip videos longer than (minutes, 0 = no limit)</span><input type="number" id="ytMaxMin" value="60" min="0" max="1000"></div>
-            <div class="num"><span>Max videos per channel, playlist or search</span><input type="number" id="ytLimit" value="30" min="1" max="500"></div>
-            <div class="num"><span>Pause between videos (seconds)</span><input type="number" id="ytDelay" value="3" min="1" max="30"></div>
-            <label><input type="checkbox" id="ytSkip" checked><span>Skip videos I've already collected<small>Safe to re-run the same list.</small></span></label>
-            <label><input type="checkbox" id="ytCookies"><span>Use my Chrome login (only if YouTube asks you to sign in)<small>Off by default. Reads cookies from Chrome on this computer only. Use a research account, not your personal one.</small></span></label>
+          <div class="cgroups">
+            <fieldset class="cgroup"><legend>General</legend>
+              <label><input type="checkbox" id="ytSkip" checked><span>Skip videos already collected</span></label>
+              <div class="num"><span>Video quality</span><select id="ytQuality"><option value="720">Up to 720p</option><option value="480">Up to 480p</option><option value="360">360p (smallest)</option></select></div>
+              <div class="num"><span>Skip videos longer than (min, 0 = no limit)</span><input type="number" id="ytMaxMin" value="60" min="0" max="1000"></div>
+              <div class="num"><span>Max videos per channel, playlist or search</span><input type="number" id="ytLimit" value="30" min="1" max="500"></div>
+              <div class="num"><span>Pause between videos (sec)</span><input type="number" id="ytDelay" value="3" min="1" max="30"></div>
+            </fieldset>
+            <fieldset class="cgroup"><legend>Captions</legend>
+              <label><input type="checkbox" id="ytCaptions" checked><span>Save captions and a transcript<small>Includes auto-generated captions.</small></span></label>
+              <div class="num"><span>Caption languages</span><input type="text" id="ytLangs" value="en" style="width:90px"></div>
+            </fieldset>
+            <fieldset class="cgroup"><legend>Comments</legend>
+              <label><input type="checkbox" id="ytComments"><span>Collect comments<small>No login needed.</small></span></label>
+              <div class="num"><span>Max comments per video</span><input type="number" id="ytMaxc" value="200" min="1" max="10000"></div>
+              <div class="num"><span>Which comments</span><select id="ytSort"><option value="top">Top first</option><option value="new">Newest first</option></select></div>
+              <label><input type="checkbox" id="ytReplies"><span>Include replies<small>Up to 20 per comment; counts toward the max.</small></span></label>
+            </fieldset>
+            <fieldset class="cgroup"><legend>Login</legend>
+              <label><input type="checkbox" id="ytCookies" data-pop="popYtCookies"><span>Use my Chrome login (only if YouTube asks you to sign in)</span></label>
+            </fieldset>
           </div>
-          <details><summary>If downloads keep failing</summary><p class="chint">YouTube changes often and sometimes asks automated tools to prove they're not a bot. Try, in order: (1) quit and start Coding Desk again, answering y to update the downloader; (2) make sure Node.js is installed (nodejs.org); (3) raise the pause to 6&ndash;10 seconds and collect fewer videos at once; (4) tick the Chrome login box; (5) wait a while, or switch networks. VPNs are blocked far more often than home internet.</p></details>
         </div>
         <div class="body" style="padding-top:0">
           <div class="crow">
@@ -1697,13 +1773,19 @@ INDEX_HTML = r'''<!doctype html>
             <button id="cCcsv" type="button">Download comments.csv</button>
           </div>
           <div class="cmsg" id="cMsg" role="alert"></div>
-          <small class="chint" id="cWhere"></small>
         </div>
       </section>
       <section class="card">
         <div class="hd">Progress <span class="sp" style="flex:1"></span><button id="cToCode" type="button" hidden>Code the new videos &rarr;</button></div>
         <div class="body" id="cJobs"><p class="empty" style="padding:0">Nothing running yet. Paste links above and press Start collecting.</p></div>
-        <div class="body" style="padding-top:0"><small class="chint" id="cCounts"></small></div>
+        <div class="body" style="padding-top:0"><small class="chint" id="cCounts"></small><small class="chint" id="cWhere"></small></div>
+        <details class="cfail" data-form="tiktok"><summary>If downloads keep failing</summary>
+          <p>TikTok often blocks automated requests. Try these in order:</p>
+          <ol><li>Tick <b>Use my Chrome login</b>.</li><li>Raise the pause to 6&ndash;10 seconds.</li><li>Quit and restart Coding Desk, answering <b>y</b> to update the downloader.</li><li>Collect fewer videos at once.</li></ol>
+          <p><b>Comments:</b> if the Chrome window shows a puzzle or login prompt, solve it there and start again. Finished videos are skipped.</p></details>
+        <details class="cfail" data-form="youtube" hidden><summary>If downloads keep failing</summary>
+          <p>YouTube sometimes asks automated tools to prove they're not a bot. Try these in order:</p>
+          <ol><li>Quit and restart Coding Desk, answering <b>y</b> to update the downloader.</li><li>Make sure Node.js is installed (nodejs.org).</li><li>Raise the pause to 6&ndash;10 seconds and collect fewer videos at once.</li><li>Tick <b>Use my Chrome login</b>.</li><li>Wait a while or switch networks. VPNs are blocked far more often.</li></ol></details>
       </section>
     </div>
   </div>
@@ -1712,6 +1794,8 @@ INDEX_HTML = r'''<!doctype html>
 
   <div class="grid" id="grid">
     <section class="card" id="lib">
+      <div class="libhd"><span>Videos</span><button type="button" id="btnLib" class="ghost libtog" title="Hide the video list" aria-label="Hide the video list">&laquo;</button></div>
+      <button type="button" id="btnLibOpen" class="librail" title="Show the video list" aria-label="Show the video list"><span>&raquo;</span><span class="vlab">Videos</span></button>
       <div class="tools">
         <input type="text" id="search" placeholder="Search creator, date, caption">
         <details class="filters" id="filt">
@@ -1746,6 +1830,8 @@ INDEX_HTML = r'''<!doctype html>
         <button id="bShot" title="Save this frame as a screenshot (S, or Alt+S while typing). While you're writing a note, it attaches to that note.">Screenshot <kbd>S</kbd></button>
         <span class="mono" id="clock" title="Current time">0:00.0</span>
         <span class="sp"></span>
+        <button id="btnPrev" title="Previous video in the list">&lsaquo; Prev</button>
+        <button id="btnNext" title="Next video in the list">Next video &rsaquo;</button>
         <label title="Playback speed"><select id="speed"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></label>
       </div>
       <div class="composer">
@@ -1776,10 +1862,12 @@ INDEX_HTML = r'''<!doctype html>
       <div class="tabs">
         <button class="tab on" data-p="pNotes">Notes <span id="nCount"></span></button>
         <button class="tab" data-p="pTrans">Transcript</button>
+        <button class="tab" data-p="pVnotes">Video notes</button>
         <button class="tab" data-p="pVideo">This video</button>
       </div>
       <div class="pane on" id="pNotes"><div class="scroll" id="notesWrap"></div></div>
-      <div class="pane" id="pTrans"><div class="scroll" id="transWrap"></div></div>
+      <div class="pane" id="pTrans"><div class="followbar" id="followBar" hidden><span>Auto-scroll paused while you look around.</span><button type="button" id="bFollow">Follow the video</button></div><div class="scroll" id="transWrap"></div></div>
+      <div class="pane" id="pVnotes"><div class="vtab" id="vnotesTab"></div></div>
       <div class="pane" id="pVideo"><div class="vtab" id="videoTab"></div></div>
     </section>
   </div>
@@ -1792,14 +1880,29 @@ INDEX_HTML = r'''<!doctype html>
 </div>
 <div id="toast"></div>
 
+<dialog id="popTtComments" class="cpop"><div class="dh">Collecting TikTok comments<button type="button" class="x" aria-label="Close">&times;</button></div>
+  <div class="db"><p>Coding Desk opens a separate Chrome window to read comments.</p><p>The first time, log in to TikTok in that window. Use a research account, not your personal one. Your login is saved for next time.</p></div>
+  <div class="df"><button type="button" class="primary ok">I've logged into TikTok</button></div></dialog>
+<dialog id="popTtCookies" class="cpop"><div class="dh">Using your Chrome login<button type="button" class="x" aria-label="Close">&times;</button></div>
+  <div class="db"><p>Coding Desk reads TikTok's cookies from Chrome on this computer, which makes blocking less likely. Nothing leaves your computer.</p><p>Your Mac may ask for your computer password.</p></div>
+  <div class="df"><button type="button" class="primary ok">Got it</button></div></dialog>
+<dialog id="popYtCookies" class="cpop"><div class="dh">Using your Chrome login<button type="button" class="x" aria-label="Close">&times;</button></div>
+  <div class="db"><p>Only needed if YouTube asks you to sign in. Coding Desk reads YouTube's cookies from Chrome on this computer.</p><p>Use a research account, not your personal one.</p></div>
+  <div class="df"><button type="button" class="primary ok">Got it</button></div></dialog>
+
 <dialog id="dlgSettings">
   <div class="dh">Settings</div>
   <div class="db">
+    <div class="shub">
+      <button type="button" id="btnCodebook"><b>Annotations</b><small>Codes, note fields, video properties, history</small></button>
+      <button type="button" id="btnMeta"><b>Metadata</b><small>Which video details go in your spreadsheets</small></button>
+    </div>
+    <div class="fld2"><span>General</span></div>
     <div class="row2">
-      <label class="fld2"><span>Your name</span><input type="text" id="sCoder" placeholder="Written on every note you code"></label>
+      <label class="fld2"><span>Your name</span><input type="text" id="sCoder" list="coderList" autocomplete="off" placeholder="Pick a coder or type a new name"><datalist id="coderList"></datalist></label>
       <label class="fld2"><span>Arrow-key jump (seconds)</span><input type="number" id="sSeek" min="0.5" max="60" step="0.5"></label>
     </div>
-    <div class="fld2"><span>Metadata</span><small id="sMetaNow"></small><div><button id="sMeta" type="button">Choose metadata...</button></div></div>
+    <small id="sMetaNow" hidden></small>
     <label class="fld2"><span>Videos folder</span><input type="text" id="sLib" placeholder="Leave blank to use the library the Collect tab saves to"><small id="sLibNow"></small></label>
     <div class="fld2"><span>When a box is left empty, save it as:</span></div>
     <div class="row2">
@@ -1813,25 +1916,30 @@ INDEX_HTML = r'''<!doctype html>
     <label class="fld2"><span>Spreadsheet column names</span><select id="sCols"><option value="full">Full code paths: Polarizing rhetoric &gt; Us vs. them (easy to read; fine in Excel, pandas)</option><option value="short">Short names for R / Stata: polarizing_us_vs_them</option></select><small>Short names use only lowercase letters, numbers and _, and fit Stata's 32-character limit. codebook.csv always lists both.</small></label>
     <label><input type="checkbox" id="sRepeat"> Also copy each video's metadata and properties onto every row of coded_notes.csv<small style="display:block;color:var(--muted)">Off by default: those live in videos.csv, and you join the two files on video_file. Turn this on if you want one flat sheet.</small></label>
   </div>
-  <div class="df"><button id="sQuit" type="button" class="ghost" style="margin-right:auto" title="Stop Coding Desk. Your work is already saved.">Quit Coding Desk</button><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
+  <div class="df"><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save settings</button></div>
 </dialog>
 
 <dialog id="dlgCols">
-  <div class="dh">Codebook</div>
+  <div class="dh">Annotations</div>
   <div class="tabs" style="padding:0 14px"><button class="ktab on" id="kTabCols" type="button">Codes</button><button class="ktab" id="kTabFields" type="button">Note fields</button><button class="ktab" id="kTabProps" type="button">Video properties</button><button class="ktab" id="kTabHist" type="button">History</button></div>
   <div class="dsub" id="kHelp"></div>
   <div class="db">
+    <div><button id="colAdd" type="button" class="primary">Add a column</button></div>
     <div id="colList"></div>
-    <div><button id="colAdd" type="button">Add a column</button></div>
   </div>
   <div class="df"><button id="colCancel" type="button">Cancel</button><button id="colSave" type="button" class="primary">Save codebook</button></div>
 </dialog>
 
 <dialog id="dlgTeam">
-  <div class="dh">Team coding</div>
+  <div class="dh">Team coding <button type="button" class="helpq" id="tHowBtn" aria-expanded="false" title="How team coding works">?</button></div>
+  <div class="thowpop" id="tHow" hidden><b>How team coding works</b><ol>
+      <li>The lead collects the videos and builds the codebook, then gives each coder a copy of the project folder (in <code>projects/</code>, or <code>library/</code> and <code>coding_data/</code> for the main project).</li>
+      <li>Each coder sets their own name here, turns on blind coding, and codes.</li>
+      <li>Each coder clicks <b>Export my coding</b> and sends the file to the lead.</li>
+      <li>The lead clicks <b>Import a coder's file</b> for each one, then compares coders in Analyze &gt; Intercoder reliability.</li></ol></div>
   <div class="db">
     <div class="fld2"><span>You're coding as</span>
-      <div class="trow"><input type="text" id="tName" placeholder="Your name"><button type="button" id="tNameSave">Save name</button></div>
+      <div class="trow"><input type="text" id="tName" list="coderList" autocomplete="off" placeholder="Your name"><button type="button" id="tNameSave">Save name</button></div>
       <small>Every note you add is signed with this name. Each person on the team uses their own.</small></div>
     <label class="tblind"><input type="checkbox" id="tBlind"><span><b>Blind coding</b>: show me only my own notes, video properties and progress
       <small>Turn on while the team codes independently (for reliability), so no one is influenced by another coder. Turn off to see everyone's notes, each tagged with its coder.</small></span></label>
@@ -1843,11 +1951,6 @@ INDEX_HTML = r'''<!doctype html>
         <div><input type="file" id="tFile" accept=".json,application/json" hidden><button type="button" id="tImport">Import a coder's file&hellip;</button></div></div>
     </div>
     <div id="tResult" class="tresult" hidden></div>
-    <details class="thow"><summary>How team coding works</summary><ol>
-      <li>The lead collects the videos and builds the codebook, then gives each coder a copy of the project folder (in <code>projects/</code>, or <code>library/</code> and <code>coding_data/</code> for the main project).</li>
-      <li>Each coder sets their own name here, turns on blind coding, and codes.</li>
-      <li>Each coder clicks <b>Export my coding</b> and sends the file to the lead.</li>
-      <li>The lead clicks <b>Import a coder's file</b> for each one, then compares coders in Analyze &gt; Intercoder reliability.</li></ol></details>
   </div>
   <div class="df"><button type="button" id="tClose" class="primary">Done</button></div>
 </dialog>
@@ -2000,7 +2103,8 @@ function stepVideo(d) {
   if (n) openVideo(n.key);
 }
 $("btnPrev").onclick = () => stepVideo(-1); $("btnNext").onclick = () => stepVideo(1);
-$("btnLib").onclick = () => $("grid").classList.toggle("nolib");
+$("btnLib").onclick = () => $("grid").classList.add("nolib");
+$("btnLibOpen").onclick = () => $("grid").classList.remove("nolib");
 
 /* ---------------- open a video ---------------- */
 async function openVideo(key) {
@@ -2047,7 +2151,27 @@ function highlightNow() {
   for (const n of (S.cur ? S.cur.notes : [])) if (n.t <= t + 0.05) best = n.id;
   document.querySelectorAll("#notesWrap tr[data-id]").forEach(tr => tr.classList.toggle("now", tr.dataset.id === best));
   document.querySelectorAll("#transWrap .cue").forEach(c => c.classList.toggle("now", +c.dataset.s <= t && t < +c.dataset.e));
+  followTranscript();
 }
+/* transcript follows the video: keeps the line being spoken in view while it plays (timeupdate stops when paused, so
+   the scrolling does too). Scrolling the transcript yourself pauses following until you press Follow, seek, or play. */
+let follow = true, lastCue = null;
+function followTranscript(force) {
+  const wrap = $("transWrap");
+  if (!$("pTrans").classList.contains("on")) { lastCue = null; return; }
+  const t = v.currentTime; let cue = null;
+  for (const c of wrap.querySelectorAll(".cue")) { if (+c.dataset.s <= t + 0.05) cue = c; else break; }
+  if (!cue || (!force && (!follow || cue === lastCue))) return;
+  lastCue = cue;
+  const top = cue.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop;
+  wrap.scrollTo({ top: Math.max(0, top - wrap.clientHeight / 3), behavior: force ? "auto" : "smooth" });
+}
+function setFollow(on) { follow = on; $("followBar").hidden = on; if (on) { lastCue = null; followTranscript(true); } }
+for (const ev of ["wheel", "touchmove"]) $("transWrap").addEventListener(ev, () => { if (!v.paused && follow) setFollow(false); }, { passive:true });
+$("transWrap").addEventListener("mousedown", e => { if (e.target === $("transWrap") && !v.paused && follow) setFollow(false); });  // dragging the scrollbar
+$("bFollow").onclick = () => setFollow(true);
+v.addEventListener("seeked", () => { if (!follow) setFollow(true); else { lastCue = null; followTranscript(); } });
+v.addEventListener("play", () => { if (!follow) setFollow(true); });
 
 /* ---------------- composer ---------------- */
 /* ---------------- codes: a tree of yes/no columns ---------------- */
@@ -2115,7 +2239,7 @@ async function takeScreenshot() {
     (S.cur.shots = S.cur.shots || []).push(r.shot);
     const scr = document.querySelector(".screen"); scr.classList.remove("flash"); void scr.offsetWidth; scr.classList.add("flash");
     if (composing) { S.pending.shots = [...(S.pending.shots || []), r.shot.file]; if (S.pending.t == null) S.pending.t = t; fillComposer(); toast("Screenshot at " + fmt(t) + " attached to your note"); }
-    else toast("Screenshot saved at " + fmt(t) + " (in This video)");
+    else toast("Screenshot saved at " + fmt(t) + " (in Video notes)");
     renderVideoTab();
   } catch (err) { toast(err.message); }
 }
@@ -2308,6 +2432,7 @@ $("notesWrap").addEventListener("click", e => {
 /* ---------------- transcript + video tab ---------------- */
 function renderTranscript() {
   const cues = S.cur ? S.cur.captions : [];
+  follow = true; lastCue = null; $("followBar").hidden = true; $("transWrap").scrollTop = 0;
   if (!cues.length) { $("transWrap").innerHTML = `<p class="empty">No captions were saved for this video. (TikTok only provides them for some videos.)</p>`; return; }
   $("transWrap").innerHTML = cues.map((c, i) => `<div class="cue" data-s="${c.start}" data-e="${c.end}"><button class="tm" data-seek="${c.start}">${fmt(c.start)}</button><span>${esc(c.text)}</span><button data-q="${i}" title="Put this line in your note and use its time">Quote</button></div>`).join("");
 }
@@ -2353,7 +2478,7 @@ $("videoTab").addEventListener("click", async e => {
   renderVideoTab(); renderNotes(); fillComposer(); toast("Screenshot deleted");
 });
 function renderVideoTab() {
-  const d = S.cur; if (!d) { $("videoTab").innerHTML = ""; return; }
+  const d = S.cur; if (!d) { $("videoTab").innerHTML = ""; $("vnotesTab").innerHTML = ""; return; }
   const m = d.meta, sel = new Set(S.settings.metadata_fields || []);
   const rows = (S.info.catalog || []).filter(c => sel.has(c.key)).map(c => {
     const val = m[c.key], empty = val === "" || val == null;
@@ -2365,13 +2490,13 @@ function renderVideoTab() {
   }).join("");
   $("videoTab").innerHTML = `${rows ? `<dl>${rows}</dl>` : `<p class="empty" style="padding:0">No metadata chosen.</p>`}
   <div><button id="vtMeta" class="ghost" type="button">Choose which metadata to show and export...</button></div>
+  <dl><dt>File</dt><dd><code>${esc(d.key)}</code></dd></dl>`;
+  $("vnotesTab").innerHTML = `<label class="fld2"><span>Your overall memo for this video</span><small>Only yours: each coder keeps their own. It goes in videos.csv.</small><textarea id="memo" rows="6" placeholder="Anything about the video as a whole.">${esc(d.memo)}</textarea></label>
   <div class="fld2"><span>Video properties</span><small>Describe the video as a whole. These save automatically and go in videos.csv.</small></div>
   <div class="codes" id="propBox">${S.properties.map(propControl).join("") || `<span style="color:var(--muted)">No properties yet.</span>`}</div>
   <div><button id="vtProps" class="ghost" type="button">Add or edit properties...</button></div>
   <div class="fld2"><span>Screenshots${(d.shots || []).length ? " (" + d.shots.length + ")" : ""}</span><small>Frames you saved with <kbd>S</kbd>. Click one to jump to it. They're kept in coding_data/screenshots and included in the zip download.</small></div>
   <div class="gallery">${(d.shots || []).slice().sort((a, b) => a.t - b.t).map(x => `<figure><img src="${shotUrl(x.file)}" alt="Screenshot at ${fmt(x.t)}" data-seekshot="${x.t}"><figcaption><button type="button" class="ghost" data-seekshot="${x.t}">${fmt(x.t)}</button><button type="button" class="ghost" data-delshot="${esc(x.file)}" title="Delete this screenshot">&times;</button></figcaption></figure>`).join("") || `<span style="color:var(--muted)">None yet. Press S while watching to save the frame.</span>`}</div>
-  <dl><dt>File</dt><dd><code>${esc(d.key)}</code></dd></dl>
-  <label class="fld2"><span>Your overall memo for this video</span><textarea id="memo" rows="6" placeholder="Anything about the video as a whole. It goes in videos.csv.">${esc(d.memo)}</textarea></label>
   <label><input type="checkbox" id="done" ${d.done ? "checked" : ""}> I'm finished coding this video</label>`;
   $("vtMeta").onclick = () => openMetaDialog(false);
   $("vtProps").onclick = () => openCodebook("properties");
@@ -2385,6 +2510,7 @@ function renderVideoTab() {
 document.querySelectorAll("#right .tab").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("#right .tab").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === b.dataset.p));
+  if (b.dataset.p === "pTrans") { lastCue = null; followTranscript(true); }
 }));
 
 /* ---------------- keyboard ---------------- */
@@ -2425,7 +2551,8 @@ menuItem("dlAll", "/api/export-all", "coding_desk_export.zip");
 document.addEventListener("click", e => { if (!$("dlMenu").contains(e.target)) $("dlMenu").open = false; });
 function renderFoot() { $("foot").innerHTML = `Autosaved to <code>${esc(S.info.data_dir)}</code> &middot; files: <code>videos.csv</code>, <code>coded_notes.csv</code>, <code>codebook.csv</code>`; $("coder").textContent = (S.settings.coder_name || "(add your name)") + (S.settings.blind_coding ? " (blind)" : ""); }
 $("btnWho").onclick = () => openTeam();
-$("sQuit").onclick = async () => {
+$("tHowBtn").onclick = () => { const h = $("tHow"); h.hidden = !h.hidden; $("tHowBtn").setAttribute("aria-expanded", String(!h.hidden)); };
+$("btnQuit").onclick = async () => {
   if (!confirm("Quit Coding Desk? Your work is already saved. Open it again from Coding Desk.app (or coding.command).")) return;
   try { await api("/api/quit", {}); } catch (err) {}
   document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;font:18px/1.5 var(--sans);color:var(--ink);background:var(--bg);text-align:center;padding:24px"><div><h1 style="font-size:28px;margin:0 0 8px">Coding Desk has stopped</h1><p style="margin:0;color:var(--muted)">Your work is saved. You can close this tab.</p></div></div>`;
@@ -2436,8 +2563,9 @@ async function openTeam() {
   await renderTeam(); if (!$("dlgTeam").open) $("dlgTeam").showModal();
   if (!S.settings.coder_name) setTimeout(() => $("tName").focus(), 50);
 }
+function fillCoderList(coders) { $("coderList").innerHTML = coders.map(c => `<option value="${esc(c.coder)}">`).join(""); }
 async function renderTeam() {
-  const t = await api("/api/team");
+  const t = await api("/api/team"); fillCoderList(t.coders);
   $("tCoders").innerHTML = t.coders.length ? `<table class="tcoders"><thead><tr><th>Coder</th><th>Notes</th><th>Videos</th><th>Finished</th></tr></thead><tbody>${t.coders.map(c =>
     `<tr class="${c.coder === t.me ? "me" : ""}"><td>${esc(c.coder)}${c.coder === t.me ? " (you)" : ""}</td><td class="n">${c.notes}</td><td class="n">${c.videos}</td><td class="n">${c.finished}</td></tr>`).join("")}</tbody></table>`
     : `<p class="empty" style="padding:4px 0">No one has coded in this project yet.</p>`;
@@ -2479,6 +2607,7 @@ $("tFile").onchange = async e => {
 $("tClose").onclick = () => $("dlgTeam").close();
 $("btnSettings").onclick = () => {
   const s = S.settings;
+  api("/api/team").then(t => fillCoderList(t.coders)).catch(() => {});
   $("sCoder").value = s.coder_name; $("sSeek").value = s.seek_step; $("sLib").value = s.library_path;
   $("sLibNow").textContent = "Using: " + S.info.library_path + (S.info.library_exists ? "" : "  (folder not found)");
   $("sBool").value = s.empty_bool; $("sNum").value = s.empty_number; $("sText").value = s.empty_text;
@@ -2517,7 +2646,7 @@ const PROP_TYPES = [["bool","Yes / no"],["text","Text"],["number","Number"],["ch
 const KHELP = {
   codes: "Codes tag a moment with a theme, like Humor. Nest them to build levels (Humor > Dark humor). Give your most-used codes a hotkey. Coding a sub-code also counts toward its parent in your spreadsheets (you can turn that off in Settings).",
   fields: "Note fields hold a typed answer for a moment: some text, a number, or a pick-one choice (like Speaker).",
-  properties: "Video properties describe the video as a whole, like whether it uses music or what its overall tone is. You fill them in once per video, in the \"This video\" tab.",
+  properties: "Video properties describe the video as a whole, like whether it uses music or what its overall tone is. You fill them in once per video, in the \"Video notes\" tab.",
   history: "Every change to the codebook, with who and when (also saved as codebook_changes.csv). Removed items keep their coding: restore one and everything coded with it comes back."
 };
 const normDraft = () => { draft.codes = codeTree(draft.codes).map(t => t.col); draft.codes.forEach(c => { if (!draft.codes.some(p => p.id === c.parent)) c.parent = ""; }); };
@@ -2528,7 +2657,7 @@ function renderCols() {
   $("kHelp").textContent = KHELP[kTab];
   $("colAdd").hidden = kTab === "history";
   if (kTab === "history") { renderHistory(); return; }
-  $("colAdd").textContent = ({codes:"Add a code", fields:"Add a field", properties:"Add a property"})[kTab];
+  $("colAdd").textContent = ({codes:"Add a top-level code", fields:"Add a field", properties:"Add a property"})[kTab];
   if (kTab === "codes") { normDraft(); renderCodeRows(); return; }
   const list = draft[kTab], types = kTab === "fields" ? FIELD_TYPES : PROP_TYPES, nm = kTab === "fields" ? "Field name" : "Property name";
   $("colList").innerHTML = list.map((c, i) => `<div class="colrow" data-i="${i}">
@@ -2540,15 +2669,26 @@ function renderCols() {
     <input class="def" type="text" data-f="definition" value="${esc(c.definition || "")}" placeholder="Definition: what counts as this? (shown as a tooltip while coding)">
   </div>`).join("") || `<p class="empty">Nothing here yet.</p>`;
 }
+const kOpen = new Set();                                   /* parent codes expanded in the Annotations list */
 function renderCodeRows() {
   const byId = codeMap(draft.codes), tree = codeTree(draft.codes);
-  $("colList").innerHTML = tree.map(t => { const c = t.col; return `<div class="colrow code${t.depth ? " child" : ""}" data-id="${c.id}" style="margin-left:${t.depth * 22}px">
+  const shown = c => { let p = byId[c.parent], n = 0; while (p && n++ < 10) { if (!kOpen.has(p.id)) return false; p = byId[p.parent]; } return true; };
+  const kidsOf = c => draft.codes.filter(x => x.parent === c.id).length;
+  const vis = tree.filter(t => shown(t.col)), lastKid = {};      // the last visible row under each open parent gets an "add a sub-code" link after it
+  vis.forEach((t, i) => { let p = byId[t.col.parent], n = 0; while (p && n++ < 10) { lastKid[p.id] = i; p = byId[p.parent]; } });
+  const addRow = (i, t) => Object.entries(lastKid).filter(([, j]) => j === i).map(([pid]) => byId[pid]).sort((a, b) => depthOf(b, byId) - depthOf(a, byId))
+    .map(p => depthOf(p, byId) < MAX_DEPTH ? `<button type="button" class="addsub" data-addsub="${p.id}" style="margin-left:${depthOf(p, byId) * 22}px">+ Add a sub-code to ${esc(p.name)}</button>` : "").join("");
+  $("colList").innerHTML = vis.map((t, i) => { const c = t.col, k = kidsOf(c), open = kOpen.has(c.id); return `<div class="colrow code${t.depth ? " child" : ""}" data-id="${c.id}" style="margin-left:${t.depth * 22}px">
+    <button type="button" class="tog${k ? "" : " none"}" data-tog="${c.id}" aria-expanded="${open}" title="${open ? "Hide" : "Show"} its ${plural(k, "sub-code")}">${open ? "&#9662;" : "&#9656;"}</button>
     <input type="color" data-f="color" value="${colorOf(c, byId)}" title="${t.depth ? "Color (inherits from its parent until you change it)" : "Color"}">
     <input type="text" data-f="name" value="${esc(c.name)}" placeholder="Code name">
-    <select data-f="hotkey" title="Hotkey"><option value="">no hotkey</option>${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${c.hotkey === n ? "selected" : ""}>Alt+${n}</option>`).join("")}</select>
-    <div class="btns"><button data-m="up" title="Move up">&uarr;</button><button data-m="down" title="Move down">&darr;</button><button data-m="out" title="Move up a level">&larr;</button><button data-m="in" title="Make it a sub-code of the code above">&rarr;</button><button data-m="sub" title="Add a sub-code">+</button><button data-m="del" title="Remove">&times;</button></div>
+    <span>${k && !open ? `<span class="kids">${plural(k, "sub-code")}</span> ` : ""}<select class="hk${c.hotkey ? " set" : ""}" data-f="hotkey" title="Keyboard shortcut (${HK_NAME}1–9) that adds this code"><option value="">no key</option>${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${c.hotkey === n ? "selected" : ""}>${HK}${n}</option>`).join("")}</select></span>
+    <div class="btns">${(() => { const sib = draft.codes.filter(x => (x.parent || "") === (c.parent || "")), k = sib.indexOf(c), above = sib[k - 1], par = byId[c.parent];
+      return `<button data-m="up" title="Move this code up" ${k > 0 ? "" : "disabled"}>&uarr; Up</button><button data-m="down" title="Move this code down" ${k < sib.length - 1 ? "" : "disabled"}>&darr; Down</button>`
+        + `<button data-m="out" title="${par ? "Take it out of " + esc(par.name) + " (one level up)" : "Already a top-level code"}" ${par ? "" : "disabled"}>&larr; Un-nest</button>`
+        + `<button data-m="in" title="${above ? "Put it inside " + esc(above.name) + " (the code above)" : "No code above to nest it in"}" ${above ? "" : "disabled"}>Nest &rarr;</button>`; })()}<button data-m="sub" class="subbtn" title="Add a sub-code under this code">+ Sub-code</button><button data-m="del" title="Remove this code">&times;</button></div>
     <input class="def" type="text" data-f="definition" value="${esc(c.definition || "")}" placeholder="Definition: what counts as this code? (shown as a tooltip while coding)">
-  </div>`; }).join("") || `<p class="empty">No codes yet. Add one, then nest others under it to make levels.</p>`;
+  </div>` + addRow(i, t); }).join("") || `<p class="empty">No codes yet. Add one, then nest others under it to make levels.</p>`;
 }
 async function openCodebook(tab) {
   draft = { codes: JSON.parse(JSON.stringify(codes())), fields: JSON.parse(JSON.stringify(fieldCols())), properties: JSON.parse(JSON.stringify(S.properties)) };
@@ -2565,7 +2705,7 @@ function renderHistory() {
     + (CB.log.length ? `<table class="histlog"><thead><tr><th>When</th><th>Who</th><th>Change</th><th>Item</th><th>Details</th></tr></thead><tbody>${CB.log.slice().reverse().map(e => `<tr><td>${esc((e.at || "").slice(0, 16))}</td><td>${esc(e.by || "")}</td><td>${esc(e.action)}</td><td>${esc(e.item)}<small>${esc(kindName[e.kind] || e.kind)}</small></td><td>${e.from || e.to ? `${esc(e.from || "(blank)")} &rarr; ${esc(e.to || "(blank)")}` : e.action === "removed" ? plural(e.used_in || 0, e.kind === "property" ? "video" : "note") + " used it" : ""}</td></tr>`).join("")}</tbody></table>`
       : `<p class="empty">No changes recorded yet. From now on, every change to the codebook is listed here and saved to codebook_changes.csv.</p>`);
 }
-$("btnCodebook").onclick = () => openCodebook("codes");
+$("btnCodebook").onclick = () => { $("dlgSettings").close(); openCodebook("codes"); };
 $("kTabCols").onclick = () => { kTab = "codes"; renderCols(); };
 $("kTabFields").onclick = () => { kTab = "fields"; renderCols(); };
 $("kTabProps").onclick = () => { kTab = "properties"; renderCols(); };
@@ -2609,6 +2749,10 @@ $("colList").addEventListener("click", async e => {
     catch (err) { toast(err.message); }
     return;
   }
+  const as = e.target.closest("[data-addsub]");
+  if (as) { const row = [...$("colList").querySelectorAll(".colrow")].find(r => r.dataset.id === as.dataset.addsub); if (row) row.querySelector('[data-m="sub"]').click(); return; }
+  const tg = e.target.closest("[data-tog]");
+  if (tg) { const id = tg.dataset.tog; kOpen.has(id) ? kOpen.delete(id) : kOpen.add(id); renderCols(); return; }
   const b = e.target.closest("[data-m]"); if (!b) return;
   if (kTab !== "codes") {
     const i = +b.closest(".colrow").dataset.i, list = draft[kTab];
@@ -2627,12 +2771,12 @@ $("colList").addEventListener("click", async e => {
   else if (m === "in" && k > 0) {
     const np = sibs[k - 1];
     if (depthOf(np, byId) + heightOf(me, L) > MAX_DEPTH) { toast("Codes can be nested up to " + MAX_DEPTH + " levels"); return; }
-    me.parent = np.id; me.color = ""; L.splice(L.indexOf(me), 1); L.push(me);
+    me.parent = np.id; me.color = ""; kOpen.add(np.id); L.splice(L.indexOf(me), 1); L.push(me);
   }
   else if (m === "out" && me.parent) { const p = byId[me.parent]; L.splice(L.indexOf(me), 1); me.parent = p.parent || ""; if (!me.parent && !me.color) me.color = nextColor(L.filter(c => !c.parent)); L.splice(L.indexOf(p) + 1, 0, me); }
   else if (m === "sub") {
     if (depthOf(me, byId) + 1 > MAX_DEPTH) { toast("Codes can be nested up to " + MAX_DEPTH + " levels"); return; }
-    L.push({ id:newId(), name:"New sub-code", type:"bool", choices:[], definition:"", parent:me.id, color:"", hotkey:null });
+    kOpen.add(me.id); L.push({ id:newId(), name:"New sub-code", type:"bool", choices:[], definition:"", parent:me.id, color:"", hotkey:null });
   }
   else if (m === "del") {
     const kids = L.filter(c => c.parent === me.id), u = usedIn(me.id);
@@ -2687,8 +2831,8 @@ async function saveMeta(fields) {
 }
 $("metaSave").onclick = () => saveMeta(metaSelected());
 $("metaCancel").onclick = () => { if (META.first) saveMeta(S.info.presets.recommended); else $("dlgMeta").close(); };
-$("btnMeta").onclick = () => openMetaDialog(false);
-$("sMeta").onclick = () => { $("dlgSettings").close(); openMetaDialog(false); };
+$("btnMeta").onclick = () => { $("dlgSettings").close(); openMetaDialog(false); };
+
 
 
 /* ---------------- Collect: TikTok and YouTube downloads into the library ---------------- */
@@ -2724,6 +2868,9 @@ function setPlat(p) {
   $("cMsg").textContent = ""; renderCollectNotes(); collectPoll();
 }
 document.querySelectorAll("#collect [data-plat]").forEach(b => b.onclick = () => setPlat(b.dataset.plat));
+/* ticking an option that needs extra steps shows them in a popup (the box stays ticked either way) */
+document.querySelectorAll("#collect [data-pop]").forEach(cb => cb.addEventListener("change", () => { if (cb.checked) $(cb.dataset.pop).showModal(); }));
+document.querySelectorAll("dialog.cpop").forEach(d => d.querySelectorAll(".x, .ok").forEach(b => b.onclick = () => d.close()));
 async function renderCollectNotes() {
   const c = (S.info && S.info.collect) || { platforms:{} };
   const ok = c.platforms[C.plat];
@@ -2732,7 +2879,7 @@ async function renderCollectNotes() {
   else if (!ok) warn.push("The video downloader isn't installed yet. Quit Coding Desk and start it with coding.command (Mac) or coding.bat (Windows): the first start installs it, which takes about a minute.");
   else {
     try { const i = await api("/api/collect/" + C.plat + "/info"); (i.warnings || []).forEach(w => warn.push(w));
-          $("cWhere").innerHTML = `Saving to <code>${esc(i.folder)}</code> &middot; downloader version ${esc(i.yt_dlp)}`; } catch (e) {}
+          $("cFolder").title = i.folder; $("cWhere").textContent = "Downloader version " + i.yt_dlp; } catch (e) {}
   }
   $("cBanner").hidden = !warn.length; $("cBanner").innerHTML = warn.map(w => `<div>${esc(w)}</div>`).join("");
   $("cGo").disabled = !ok;
@@ -2978,7 +3125,7 @@ class Handler(BaseHTTPRequestHandler):
                 v = state["videos"].get(key, {})
                 return self._json({"key": key, "meta": full_meta(p, library_root().resolve()),
                                    "captions": captions_for(p), "notes": visible_notes(v),
-                                   "memo": v.get("memo", ""), "done": done_for(v, me()), "props": props_for(v, me()),
+                                   "memo": memo_for(v, me()), "done": done_for(v, me()), "props": props_for(v, me()),
                                    "blind": bool(state["settings"].get("blind_coding")),
                                    "shots": [x for x in v.get("shots", []) if not state["settings"].get("blind_coding") or x.get("by") == me()]})
             if u.path == "/api/export":
@@ -3070,7 +3217,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "video not found"}, 404)
                 v = state["videos"].setdefault(key, {"notes": [], "memo": "", "done": False})
                 if "memo" in body:
-                    v["memo"] = str(body["memo"])[:20000]
+                    set_memo(v, me(), str(body["memo"])[:20000])     # each coder has their own memo
                 if "done" in body:
                     set_done(v, me(), bool(body["done"]))         # each coder has their own "finished"
                 save_state()
@@ -3149,6 +3296,8 @@ class Handler(BaseHTTPRequestHandler):
                             pass
                     elif k in ("coder_name", "library_path"):
                         s[k] = str(v).strip()[:300]
+                        if k == "coder_name":           # "coder a" is the same person as "Coder A": keep the existing spelling
+                            s[k] = next((c["coder"] for c in team_summary()["coders"] if c["coder"].lower() == s[k].lower()), s[k])
                 save_state()
                 root = library_root()
                 return self._json({"settings": s, "library_path": str(root), "library_exists": root.is_dir(),

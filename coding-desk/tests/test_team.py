@@ -55,7 +55,7 @@ class TeamTests(unittest.TestCase):
         out = lead.import_coder_file(copy.deepcopy(pkg))
         self.assertEqual(count_by(lead, "Coder B"), b_total, "re-importing replaces, never duplicates")
         self.assertEqual(out["replaced"], b_total)
-        self.assertTrue(any("Coder B" in r["coders"] for r in read_csv(lead.build_videos_export())), "Coder B now appears in videos.csv")
+        self.assertTrue(any("coder b" in r["coders"] for r in read_csv(lead.build_videos_export())), "Coder B now appears in videos.csv")
 
     def test_import_matches_codes_by_path_and_adds_unknown_ones(self):
         lead, coder = self.lead, self.coder

@@ -13,7 +13,7 @@ moralized rhetoric, and how does that differ by platform (TikTok vs. YouTube Sho
 |---|---|
 | Videos coded | 31 (12 TikTok, 19 YouTube), all under 2 minutes |
 | Notes | 184 timestamped notes |
-| Coders | Coder A codes everything; Coder B independently double-coded 10 videos (intercoder reliability) |
+| Coders | Coder A codes everything; Coder B independently double-coded 20 videos (intercoder reliability; the second 10 were added by importing a coder file, Team > Import) |
 | Status | 28 finished, 3 in progress |
 | Comments | YouTube: up to 60 top comments per video in `library/youtube/comments.csv` (TikTok comments need a login, so none) |
 | Also in the library | 8 older, mostly non-political videos with no coding (2 are over 2 minutes) |

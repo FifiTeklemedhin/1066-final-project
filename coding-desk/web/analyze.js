@@ -402,7 +402,7 @@
         ${rows.map((c, r) => `<line class="gl" x1="${left}" x2="${W - right}" y1="${top + r * rowH + rowH}" y2="${top + r * rowH + rowH}"/><foreignObject x="0" y="${top + r * rowH}" width="${left - 10}" height="${rowH}">${codeLabel(c)}</foreignObject>`).join("")}
         ${pts.map((p, k) => `<circle class="pt" data-p="${k}" data-tip="${k}" cx="${p.cx}" cy="${p.cy}" r="5" fill="${p.color}"/>`).join("")}</svg>`;
       wirePts(pts, p => `<b>${esc(p.c.path)}</b> at ${fmtT(p.n.t)} &middot; ${esc(p.n.coder)}<br>${esc((p.n.text || "").slice(0, 160))}`);
-      foot(`${esc(v.title || v.key)} &middot; ${fmtT(dur)} long &middot; all coders shown.`, { name: "codeline_video.csv", head: ["code", "coder", "time_sec", "note"], rows: pts.map(p => [p.c.path, p.n.coder, p.n.t, p.n.text]) });
+      foot(`${esc(v.title || v.key)} &middot; ${fmtT(dur)} long &middot; all coders shown.`, { name: "codeline_video.csv", head: ["code", "coder", "time_sec", "note"], rows: pts.map(p => [p.c.path, (p.n.coder || "").toLowerCase(), p.n.t, p.n.text]) });
       return;
     }
     if (!M.coded.length) return noCoded();
@@ -420,7 +420,7 @@
     wirePts(pts, p => `<b>${esc(p.c.path)}</b> at ${pct(p.p)} of the video<br>${esc((M.vByKey[p.n.video].title || "").slice(0, 70))} &middot; ${fmtT(p.n.t)}<br><span class="m">${esc((p.n.text || "").slice(0, 140))}</span>`);
     const missing = M.notes.length - withDur.length;
     foot(`Position = note time ÷ video length.${missing ? ` ${missing} notes from videos with unknown length are left out.` : ""} ${rollNote()}`,
-      { name: "codeline_positions.csv", head: ["code", "video", "time_sec", "position_0_to_1", "coder"], rows: pts.map(p => [p.c.path, p.n.video, p.n.t, p.p.toFixed(3), p.n.coder]) });
+      { name: "codeline_positions.csv", head: ["code", "video", "time_sec", "position_0_to_1", "coder"], rows: pts.map(p => [p.c.path, p.n.video, p.n.t, p.p.toFixed(3), (p.n.coder || "").toLowerCase()]) });
   }
   function wirePts(pts, html) {
     const svg = $a("#anChart svg"); if (!svg) return;
@@ -467,10 +467,11 @@
         <div class="an-tile"><b>${good} of ${defined.length}</b><span>codes with kappa .60 or higher</span></div>
         <div class="an-tile"><b>${flat}</b><span>codes with no variation (kappa can't be computed)</span></div>
         <div class="an-tile"><b>${num(nA.length / shared.length, 1)} / ${num(nB.length / shared.length, 1)}</b><span>notes per video: ${esc(cA)} / ${esc(cB)}</span></div></div>
-      <table class="an-irr" style="margin-top:14px"><thead><tr><th>Code</th><th title="Videos where both coders used it">Both</th><th>Only ${esc(cA)}</th><th>Only ${esc(cB)}</th><th title="Videos where neither used it">Neither</th><th title="Share of shared videos where at least one coder used the code">Used in</th><th>Agreement</th><th style="text-align:left">Cohen's kappa <span style="font-weight:400">(line = 95% interval)</span></th><th style="text-align:left" title="Landis &amp; Koch (1977) labels: a rough convention, not a standard">Rough band</th></tr></thead><tbody>
+      <table class="an-irr" style="margin-top:14px"><thead><tr><th>Code</th><th title="Videos where both coders used it">Both</th><th>Only ${esc(cA)}</th><th>Only ${esc(cB)}</th><th title="Videos where neither used it">Neither</th><th title="Share of shared videos where at least one coder used the code">Used in</th><th>Agreement</th><th>Cohen's kappa</th><th style="text-align:left"><span style="font-weight:400">Kappa with 95% interval</span></th><th style="text-align:left" title="Landis &amp; Koch (1977) labels: a rough convention, not a standard">Rough band</th></tr></thead><tbody>
       ${rows.map((r, i) => `<tr class="row" data-i="${i}"><td>${codeLabel(r.c)}</td><td>${r.a}</td><td>${r.b}</td><td>${r.cc}</td><td>${r.dd}</td><td>${pct(r.used)}</td><td>${pct(r.po)}</td>
+        <td class="kval">${r.k == null ? `<span class="mut">–</span>` : `<b>${num(r.k, 2)}</b><small class="mut">${num(r.lo, 2)} to ${num(r.hi, 2)}</small>`}</td>
         <td class="kbar"><svg width="230" height="18"><line class="gl" x1="${kx(.6)}" x2="${kx(.6)}" y1="0" y2="18" stroke-dasharray="2 2"/><line class="gl" x1="${kx(.8)}" x2="${kx(.8)}" y1="0" y2="18" stroke-dasharray="2 2"/><line x1="${zero}" x2="${zero}" y1="0" y2="18" stroke="var(--muted)"/>
-          ${r.k == null ? "" : `<rect x="${Math.min(zero, kx(r.k))}" y="4" width="${Math.max(2, Math.abs(kx(r.k) - zero))}" height="10" rx="2" fill="var(--s1)"/><line x1="${kx(r.lo)}" x2="${kx(r.hi)}" y1="9" y2="9" stroke="var(--ink)" stroke-width="1.5"/><line x1="${kx(r.lo)}" x2="${kx(r.lo)}" y1="5" y2="13" stroke="var(--ink)" stroke-width="1.5"/><line x1="${kx(r.hi)}" x2="${kx(r.hi)}" y1="5" y2="13" stroke="var(--ink)" stroke-width="1.5"/>`}<title>${r.k == null ? "no variation" : `kappa ${num(r.k, 2)}, approx. 95% interval ${num(r.lo, 2)} to ${num(r.hi, 2)}`}</title><text x="${r.k == null ? zero + 6 : Math.max(kx(r.k), zero) + 5}" y="13" class="mut" style="font-size:11px">${r.k == null ? "–" : num(r.k, 2)}</text></svg></td>
+          ${r.k == null ? "" : `<rect x="${Math.min(zero, kx(r.k))}" y="4" width="${Math.max(2, Math.abs(kx(r.k) - zero))}" height="10" rx="2" fill="var(--s1)"/><line x1="${kx(r.lo)}" x2="${kx(r.hi)}" y1="9" y2="9" stroke="var(--ink)" stroke-width="1.5"/><line x1="${kx(r.lo)}" x2="${kx(r.lo)}" y1="5" y2="13" stroke="var(--ink)" stroke-width="1.5"/><line x1="${kx(r.hi)}" x2="${kx(r.hi)}" y1="5" y2="13" stroke="var(--ink)" stroke-width="1.5"/>`}<title>${r.k == null ? "no variation" : `kappa ${num(r.k, 2)}, approx. 95% interval ${num(r.lo, 2)} to ${num(r.hi, 2)}`}</title></svg></td>
         <td class="kl">${kappaLabel(r.k)}</td></tr>`).join("")}</tbody></table>
       <p style="color:var(--muted);font-size:12px;margin:6px 0 0">Dashed lines mark .60 and .80. "No variation": both coders used the code in every shared video, or in none, so kappa can't be computed. Bands are Landis &amp; Koch's (1977) rough labels, not a standard. Intervals are approximate.</p>
       ${prow.length ? `<h3 style="font-size:14px;margin:18px 0 6px">Video properties</h3><table class="an-irr"><thead><tr><th>Property</th><th>Videos compared</th><th>Exact agreement</th><th>Mean difference</th></tr></thead><tbody>

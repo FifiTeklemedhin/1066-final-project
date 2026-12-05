@@ -699,6 +699,60 @@
       "c_intensity": 2.0,
       "c_quote": "we pave the way for progress for all of America."
      }
+    },
+    {
+     "id": "cbbdbdc5",
+     "created": "2026-11-27 10:01:00",
+     "coder": "Coder B",
+     "t": 5.5,
+     "text": "Rally speaker tells the crowd 'I am no ways tired': perseverance and solidarity.",
+     "vals": {
+      "c_af_hope": true,
+      "c_speaker": "Unclear",
+      "c_intensity": 3.0,
+      "c_quote": "I AM NO WAYS TIRED"
+     }
+    },
+    {
+     "id": "fccaaa82",
+     "created": "2026-11-27 10:02:00",
+     "coder": "Coder B",
+     "t": 19.4,
+     "text": "Ties today's fight to the 1963 March on Washington for jobs and freedom; voting as part of wider civil rights.",
+     "vals": {
+      "c_fr_rights": true,
+      "c_mo_liberty": true,
+      "c_speaker": "Unclear",
+      "c_intensity": 2.0
+     }
+    },
+    {
+     "id": "7bf969a1",
+     "created": "2026-11-27 10:03:00",
+     "coder": "Coder B",
+     "t": 41.9,
+     "text": "'Republicans know this': names the party as deliberately weakening the Voting Rights Act.",
+     "vals": {
+      "c_po_partisan": true,
+      "c_po_motive": true,
+      "c_fr_democracy": true,
+      "c_speaker": "Unclear",
+      "c_intensity": 4.0,
+      "c_quote": "Republicans know this."
+     }
+    },
+    {
+     "id": "d7e8b675",
+     "created": "2026-11-27 10:04:00",
+     "coder": "Coder B",
+     "t": 49.4,
+     "text": "Black political power framed as progress for all of America: an inclusive close.",
+     "vals": {
+      "c_af_hope": true,
+      "c_fr_rights": true,
+      "c_speaker": "Unclear",
+      "c_intensity": 2.0
+     }
     }
    ],
    "memo": "Reuters newsfeed clip of the 'Defend the Vote' march, mostly speech by a rally speaker with a headline overlay. The speaker's identity is unclear from captions; the speech is advocacy, and Reuters supplies the news frame. The Republican attribution of motives is the main polarizing move; the remainder is solidarity-oriented.",
@@ -711,7 +765,22 @@
     "p_polar": 3.0,
     "p_tone": "Hopeful"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Voting and election rules",
+      "p_creator": "News outlet",
+      "p_lean": "Center-left",
+      "p_format": "News clip",
+      "p_polar": 3.0,
+      "p_tone": "Hopeful"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/WTVRCBS6/2026-02-09_12-12-15_save-act-new-voting-requirements/video.mp4": {
    "notes": [
@@ -785,6 +854,74 @@
       "c_intensity": 1.0,
       "c_quote": "it does not include any new funding for local governments and local election offices"
      }
+    },
+    {
+     "id": "2825b817",
+     "created": "2026-11-27 10:05:00",
+     "coder": "Coder B",
+     "t": 0.6,
+     "text": "Anchor sets up the House vote on the 'controversial' SAVE Act.",
+     "vals": {
+      "c_ev_source": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 1.0
+     }
+    },
+    {
+     "id": "8f9316a2",
+     "created": "2026-11-27 10:06:00",
+     "coder": "Coder B",
+     "t": 13.4,
+     "text": "Explains current citizenship rule vs. the bill's document proof and photo ID requirements.",
+     "vals": {
+      "c_fr_integrity": true,
+      "c_ev_source": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 1.0
+     }
+    },
+    {
+     "id": "f33ddd6a",
+     "created": "2026-11-27 10:07:00",
+     "coder": "Coder B",
+     "t": 40.8,
+     "text": "Reads Trump's Truth Social demands: voter ID, proof of citizenship, no mail-in ballots.",
+     "vals": {
+      "c_ev_source": true,
+      "c_fr_integrity": true,
+      "c_fr_conflict": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0,
+      "c_quote": "I'm asking all Republicans to fight for the following"
+     }
+    },
+    {
+     "id": "ae342fd4",
+     "created": "2026-11-27 10:08:00",
+     "coder": "Coder B",
+     "t": 55.0,
+     "text": "Gives opponents' case with the Brennan Center figure (21.3 million citizens lack documents).",
+     "vals": {
+      "c_fr_rights": true,
+      "c_ev_stat": true,
+      "c_ev_source": true,
+      "c_br_other": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 1.0,
+      "c_quote": "At least 21.3 million voters"
+     }
+    },
+    {
+     "id": "fc6b4c00",
+     "created": "2026-11-27 10:09:00",
+     "coder": "Coder B",
+     "t": 88.6,
+     "text": "Notes the bill brings no new money for the local offices that would carry it out.",
+     "vals": {
+      "c_fr_economy": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 1.0
+     }
     }
    ],
    "memo": "Local-station explainer on the SAVE Act that presents both sides: Trump's demands and the Democratic and advocacy-group objections with a cited number. Mostly neutral reporting with low intensity; the observation that the bill has been a conservative rallying cry is descriptive. Notes on funding gaps close the piece. Strong bridging-style balance but no explicit common-ground appeal.",
@@ -797,7 +934,22 @@
     "p_polar": 2.0,
     "p_tone": "Neutral"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Voting and election rules",
+      "p_creator": "News outlet",
+      "p_lean": "Center",
+      "p_format": "News clip",
+      "p_polar": 1.0,
+      "p_tone": "Neutral"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/DailyCallerVideo/2017-08-21_16-06-12_exclusive-footage-trump-supporter/video.mp4": {
    "notes": [
@@ -936,6 +1088,44 @@
       "c_intensity": 1.0,
       "c_quote": "for this extraordinary American leader"
      }
+    },
+    {
+     "id": "301ff310",
+     "created": "2026-11-27 10:10:00",
+     "coder": "Coder B",
+     "t": 0.5,
+     "text": "Rapid list of 'record' achievements (deportations, crime, fossil fuels, coal) with nothing to back them.",
+     "vals": {
+      "c_ev_unverif": true,
+      "c_af_hope": true,
+      "c_speaker": "Politician",
+      "c_intensity": 3.0,
+      "c_quote": "record deportations record low crime"
+     }
+    },
+    {
+     "id": "e8390df7",
+     "created": "2026-11-27 10:11:00",
+     "coder": "Coder B",
+     "t": 13.4,
+     "text": "Promises 'the greatest two years in American history'.",
+     "vals": {
+      "c_af_hope": true,
+      "c_speaker": "Politician",
+      "c_intensity": 3.0
+     }
+    },
+    {
+     "id": "3fc6db0f",
+     "created": "2026-11-27 10:12:00",
+     "coder": "Coder B",
+     "t": 21.8,
+     "text": "Praises 'this extraordinary American leader': loyalty to the president.",
+     "vals": {
+      "c_mo_loyal": true,
+      "c_speaker": "Politician",
+      "c_intensity": 2.0
+     }
     }
    ],
    "memo": "Official White House montage with a black-and-white press-briefing clip of an administration official reciting 'record' achievements and praising the president, then Trump footage captioned 'Fighting for America since 2016'. Pure self-promotion; claims are unverified and celebratory rather than attacking opponents. Chief-of-staff speaker identified only by the caption's role.",
@@ -949,7 +1139,23 @@
     "p_music": true,
     "p_tone": "Hopeful"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Other",
+      "p_creator": "Government",
+      "p_lean": "Right",
+      "p_format": "Montage or slideshow",
+      "p_polar": 2.0,
+      "p_tone": "Hopeful",
+      "p_music": true
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "tiktok/whitehouse/2026-11-21_15-42-54_fentanyl-coming-into-america-is-down/video.mp4": {
    "notes": [
@@ -1326,6 +1532,58 @@
       "c_intensity": 2.0,
       "c_quote": "Who's gotta go? Who's gotta go?"
      }
+    },
+    {
+     "id": "c7c95732",
+     "created": "2026-11-27 10:13:00",
+     "coder": "Coder B",
+     "t": 0.0,
+     "text": "Protesters sing 'Happy retirement' outside Schumer's home: a mock celebration.",
+     "vals": {
+      "c_af_satire": true,
+      "c_po_mock": true,
+      "c_mb_contact": true,
+      "c_speaker": "Ordinary person",
+      "c_intensity": 2.0,
+      "c_quote": "Happy retirement to you."
+     }
+    },
+    {
+     "id": "51e788b8",
+     "created": "2026-11-27 10:14:00",
+     "coder": "Coder B",
+     "t": 14.2,
+     "text": "Protester insists to a bystander that it's a party, not a protest.",
+     "vals": {
+      "c_af_sarcasm": true,
+      "c_speaker": "Ordinary person",
+      "c_intensity": 1.0
+     }
+    },
+    {
+     "id": "2940bcc9",
+     "created": "2026-11-27 10:15:00",
+     "coder": "Coder B",
+     "t": 23.5,
+     "text": "'He's been in office for so long': tenure critique of the party's own leader.",
+     "vals": {
+      "c_po_elite": true,
+      "c_speaker": "Ordinary person",
+      "c_intensity": 2.0,
+      "c_quote": "He's been in office for so long"
+     }
+    },
+    {
+     "id": "f9da28a0",
+     "created": "2026-11-27 10:16:00",
+     "coder": "Coder B",
+     "t": 28.3,
+     "text": "Crowd chants 'Who's gotta go?'",
+     "vals": {
+      "c_mb_contact": true,
+      "c_speaker": "Ordinary person",
+      "c_intensity": 3.0
+     }
     }
    ],
    "memo": "Washington Post clip of a Sunrise Movement NYC protest outside Schumer's home, a Democrat-on-Democrat intraparty generational challenge. The tone is playful and satirical rather than hostile; the retirement-party format mocks Schumer lightly. Captions are partly noisy (TikTok shoe, Cha Cha Cha) and the final line is cut off.",
@@ -1339,7 +1597,22 @@
     "p_music": true,
     "p_tone": "Humorous"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Candidates and campaigns",
+      "p_creator": "News outlet",
+      "p_lean": "Center-left",
+      "p_format": "Street interview",
+      "p_polar": 2.0,
+      "p_tone": "Humorous"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "tiktok/washingtonpost/2026-11-25_23-00-15_kilmar-abrego-garcia-arrived-in-spain/video.mp4": {
    "notes": [
@@ -1701,6 +1974,60 @@
       "c_intensity": 3.0,
       "c_quote": "And now Trump lost tonight in a major way. You love to see it."
      }
+    },
+    {
+     "id": "fd499485",
+     "created": "2026-11-27 10:17:00",
+     "coder": "Coder B",
+     "t": 0.1,
+     "text": "'Major news' hook; frames the ruling as a major loss for Trump.",
+     "vals": {
+      "c_fr_conflict": true,
+      "c_ve_address": true,
+      "c_speaker": "Creator",
+      "c_intensity": 3.0,
+      "c_quote": "Donald Trump just took a major loss"
+     }
+    },
+    {
+     "id": "5c0ed855",
+     "created": "2026-11-27 10:18:00",
+     "coder": "Coder B",
+     "t": 4.5,
+     "text": "Explains ABC's First Amendment suit over the FCC license review and the injunction.",
+     "vals": {
+      "c_ev_source": true,
+      "c_mo_liberty": true,
+      "c_fr_democracy": true,
+      "c_speaker": "Creator",
+      "c_intensity": 2.0
+     }
+    },
+    {
+     "id": "7318c5d5",
+     "created": "2026-11-27 10:19:00",
+     "coder": "Coder B",
+     "t": 23.0,
+     "text": "Says the administration went after Disney and ABC because Kimmel criticized Trump: retaliation.",
+     "vals": {
+      "c_po_motive": true,
+      "c_speaker": "Creator",
+      "c_intensity": 3.0
+     }
+    },
+    {
+     "id": "2b2c2187",
+     "created": "2026-11-27 10:20:00",
+     "coder": "Coder B",
+     "t": 30.3,
+     "text": "Gloating close: 'You love to see it.'",
+     "vals": {
+      "c_fr_conflict": true,
+      "c_ve_address": true,
+      "c_speaker": "Creator",
+      "c_intensity": 3.0,
+      "c_quote": "You love to see it."
+     }
     }
    ],
    "memo": "Partisan left commentator celebrating a court ruling for ABC against the Trump administration. Factual core (preliminary injunction against FCC license review) is delivered with a triumphant framing and a bad-faith motive claim about Kimmel. Overlay says 'ABC/Disney'.",
@@ -1713,7 +2040,22 @@
     "p_polar": 3.0,
     "p_tone": "Hopeful"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Democracy and institutions",
+      "p_creator": "Individual creator",
+      "p_lean": "Left",
+      "p_format": "Talking head",
+      "p_polar": 3.0,
+      "p_tone": "Hopeful"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "tiktok/foxnews/2026-11-26_16-00-00_turkey-stuffing-and-a-side-of/video.mp4": {
    "notes": [
@@ -2106,6 +2448,45 @@
       "c_intensity": 3.0,
       "c_quote": "He has spread so much misinformation about vaccines, medicine, and politics over the years"
      }
+    },
+    {
+     "id": "c08e30d9",
+     "created": "2026-11-27 10:21:00",
+     "coder": "Coder B",
+     "t": 0.1,
+     "text": "Reports Rodgers' career is effectively over, citing an NFL journalist.",
+     "vals": {
+      "c_ev_source": true,
+      "c_speaker": "Creator",
+      "c_intensity": 1.0
+     }
+    },
+    {
+     "id": "61c75f64",
+     "created": "2026-11-27 10:22:00",
+     "coder": "Coder B",
+     "t": 21.6,
+     "text": "'Couldn't have happened to a better guy': sarcastic.",
+     "vals": {
+      "c_af_sarcasm": true,
+      "c_po_mock": true,
+      "c_speaker": "Creator",
+      "c_intensity": 3.0,
+      "c_quote": "Couldn't have happened to a better guy."
+     }
+    },
+    {
+     "id": "7e281e10",
+     "created": "2026-11-27 10:23:00",
+     "coder": "Coder B",
+     "t": 23.1,
+     "text": "Blames Rodgers for spreading vaccine and medical misinformation; open satisfaction at his fall.",
+     "vals": {
+      "c_ve_address": true,
+      "c_mo_care": true,
+      "c_speaker": "Creator",
+      "c_intensity": 3.0
+     }
     }
    ],
    "memo": "Mostly a sports-news recap by a left-leaning commentator that pivots at the end into open gloating about Aaron Rodgers, using his vaccine and political views to cast him as deserving of failure. Polarization is concentrated in the last ~7 seconds; the opening is sourced reporting (screenshot of a journalist's post). Coded with the on-screen caption/tweet as evidence; 'caught' phrasing in the opening is not explained.",
@@ -2118,7 +2499,22 @@
     "p_polar": 3.0,
     "p_tone": "Other"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Culture war",
+      "p_creator": "Individual creator",
+      "p_lean": "Left",
+      "p_format": "Talking head",
+      "p_polar": 3.0,
+      "p_tone": "Humorous"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/BETNetworks/2026-09-17_14-22-13_make-your-voice-heard-national-black/video.mp4": {
    "notes": [
@@ -2334,6 +2730,83 @@
       "c_intensity": 1.0,
       "c_quote": "subscribe by clicking on that button down here"
      }
+    },
+    {
+     "id": "7bd24111",
+     "created": "2026-11-27 10:24:00",
+     "coder": "Coder B",
+     "t": 0.0,
+     "text": "Anchor hands off to the White House correspondent on Trump's remarks.",
+     "vals": {
+      "c_ev_source": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 1.0
+     }
+    },
+    {
+     "id": "1be17e69",
+     "created": "2026-11-27 10:25:00",
+     "coder": "Coder B",
+     "t": 14.9,
+     "text": "Correspondent calls the stolen-election claims false.",
+     "vals": {
+      "c_ev_factcheck": true,
+      "c_fr_integrity": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0,
+      "c_quote": "with a series of false claims"
+     }
+    },
+    {
+     "id": "96094034",
+     "created": "2026-11-27 10:26:00",
+     "coder": "Coder B",
+     "t": 23.7,
+     "text": "Stresses the campaign has given no proof of fraud.",
+     "vals": {
+      "c_ev_factcheck": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0,
+      "c_quote": "there is no proof"
+     }
+    },
+    {
+     "id": "62120d7a",
+     "created": "2026-11-27 10:27:00",
+     "coder": "Coder B",
+     "t": 37.9,
+     "text": "Points out the contradiction: the Pennsylvania count is attacked while the Arizona count is touted.",
+     "vals": {
+      "c_ev_factcheck": true,
+      "c_fr_conflict": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0
+     }
+    },
+    {
+     "id": "ffa08226",
+     "created": "2026-11-27 10:28:00",
+     "coder": "Coder B",
+     "t": 70.2,
+     "text": "Notes the 'stop the fraud' and 'stop the count' tweets and his own allies' warnings.",
+     "vals": {
+      "c_ev_source": true,
+      "c_fr_conflict": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0
+     }
+    },
+    {
+     "id": "3841b28e",
+     "created": "2026-11-27 10:29:00",
+     "coder": "Coder B",
+     "t": 97.8,
+     "text": "Outro asks viewers to subscribe.",
+     "vals": {
+      "c_mb_engage": true,
+      "c_speaker": "Voiceover",
+      "c_intensity": 1.0
+     }
     }
    ],
    "memo": "Straight-news Nightly News segment in which the reporter explicitly labels Trump's fraud claims false and notes no proof was offered. Polarization is low: the outlet debunks rather than sorts audiences, though the 'false claims' wording is a clear evaluative stance. Coded mainly with framing and evidence codes; the outro subscribe pitch is boilerplate.",
@@ -2346,7 +2819,22 @@
     "p_polar": 2.0,
     "p_tone": "Neutral"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Voting and election rules",
+      "p_creator": "News outlet",
+      "p_lean": "Center",
+      "p_format": "News clip",
+      "p_polar": 2.0,
+      "p_tone": "Neutral"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/13WHAMTVNews/2026-03-27_16-19-01_democrats-block-save-act-amendment-to/video.mp4": {
    "notes": [
@@ -2447,6 +2935,59 @@
       "c_intensity": 1.0,
       "c_quote": "Senate Majority Leader John Thune has not signaled any plan to eliminate the filibuster"
      }
+    },
+    {
+     "id": "f01452c3",
+     "created": "2026-11-27 10:30:00",
+     "coder": "Coder B",
+     "t": 0.0,
+     "text": "Democrats 'facing backlash' after a party-line vote against the photo ID resolution.",
+     "vals": {
+      "c_fr_conflict": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0,
+      "c_quote": "Democrats also facing backlash"
+     }
+    },
+    {
+     "id": "6dcd571f",
+     "created": "2026-11-27 10:31:00",
+     "coder": "Coder B",
+     "t": 24.0,
+     "text": "Trump pushes to end the filibuster, says election integrity is at stake and most Americans agree.",
+     "vals": {
+      "c_fr_integrity": true,
+      "c_fr_conflict": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0
+     }
+    },
+    {
+     "id": "08e2b075",
+     "created": "2026-11-27 10:32:00",
+     "coder": "Coder B",
+     "t": 34.6,
+     "text": "Trump clip: mail-in ballots are 'inherently dishonest'; invokes Jimmy Carter.",
+     "vals": {
+      "c_fr_integrity": true,
+      "c_ev_unverif": true,
+      "c_mo_fair": true,
+      "c_speaker": "Politician",
+      "c_intensity": 3.0,
+      "c_quote": "no mail-in ballots are inherently dishonest"
+     }
+    },
+    {
+     "id": "21d0fd5f",
+     "created": "2026-11-27 10:33:00",
+     "coder": "Coder B",
+     "t": 59.2,
+     "text": "Thune won't end the filibuster; reconciliation as the other route.",
+     "vals": {
+      "c_fr_conflict": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 1.0
+     }
     }
    ],
    "memo": "Local-affiliate national desk segment that mostly reports a Senate vote and Trump's filibuster push. Anchor language is procedural, but the headline ('Democrats facing backlash') and the lengthy Trump clip give the piece a Republican-leaning slant. Trump's voiceover clip carries the polarizing material (mail-in ballots 'inherently dishonest', Carter jab); the anchor does not endorse it. Coded anchor segments low intensity and Trump segment higher.",
@@ -2459,7 +3000,22 @@
     "p_polar": 2.0,
     "p_tone": "Neutral"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Voting and election rules",
+      "p_creator": "News outlet",
+      "p_lean": "Center-right",
+      "p_format": "News clip",
+      "p_polar": 3.0,
+      "p_tone": "Neutral"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/MNNNYC/2018-10-24_13-56-35_america-s-midterms-the-blue-wave/video.mp4": {
    "notes": [
@@ -2857,6 +3413,75 @@
       "c_intensity": 2.0,
       "c_quote": "in this era of partisan divides, of vitriol and name-calling"
      }
+    },
+    {
+     "id": "330dd86e",
+     "created": "2026-11-27 10:34:00",
+     "coder": "Coder B",
+     "t": 6.4,
+     "text": "Winner says Americans 'rebuked the depravity, corruption, and incompetence' of Trump.",
+     "vals": {
+      "c_po_namecall": true,
+      "c_af_anger": true,
+      "c_speaker": "Politician",
+      "c_intensity": 4.0,
+      "c_quote": "rebuked the depravity, corruption, and incompetence"
+     }
+    },
+    {
+     "id": "d6af2c82",
+     "created": "2026-11-27 10:35:00",
+     "coder": "Coder B",
+     "t": 23.1,
+     "text": "'All the money in the world is no match for the people of Texas.'",
+     "vals": {
+      "c_po_elite": true,
+      "c_af_hope": true,
+      "c_speaker": "Politician",
+      "c_intensity": 3.0
+     }
+    },
+    {
+     "id": "ae401cd3",
+     "created": "2026-11-27 10:36:00",
+     "coder": "Coder B",
+     "t": 30.0,
+     "text": "Attacks billionaires 'rigging the economy' and the 'cowards in Congress'.",
+     "vals": {
+      "c_po_elite": true,
+      "c_po_namecall": true,
+      "c_fr_economy": true,
+      "c_mo_fair": true,
+      "c_speaker": "Politician",
+      "c_intensity": 4.0,
+      "c_quote": "the cowards in Congress"
+     }
+    },
+    {
+     "id": "d9df8671",
+     "created": "2026-11-27 10:37:00",
+     "coder": "Coder B",
+     "t": 72.1,
+     "text": "'We're tired of the bullies, we're tired of the chaos.'",
+     "vals": {
+      "c_po_derog": true,
+      "c_af_anger": true,
+      "c_speaker": "Politician",
+      "c_intensity": 3.0
+     }
+    },
+    {
+     "id": "f8979f04",
+     "created": "2026-11-27 10:38:00",
+     "coder": "Coder B",
+     "t": 77.3,
+     "text": "Names the era's vitriol and name-calling while rallying against billionaires and insiders.",
+     "vals": {
+      "c_br_common": true,
+      "c_po_elite": true,
+      "c_speaker": "Politician",
+      "c_intensity": 2.0
+     }
     }
    ],
    "memo": "AP montage of victory speeches by winning Democrats (Ossoff, Texas Democrat, Cooper, Hamilton, Bottoms, Andrews etc.) after a Democratic wave. Edited as a supercut so that anti-Trump and anti-billionaire lines are stacked. Rhetoric is populist and partisan victory language with some bridging lines ('partisan divides, vitriol, name-calling'); the outlet adds no counterpoint, so it reads mildly center-left through selection. Speaker identity partly inferred from lower-third frames.",
@@ -2869,7 +3494,22 @@
     "p_polar": 3.0,
     "p_tone": "Hopeful"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Candidates and campaigns",
+      "p_creator": "News outlet",
+      "p_lean": "Center-left",
+      "p_format": "Montage or slideshow",
+      "p_polar": 4.0,
+      "p_tone": "Hopeful"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/KGETNews/2026-09-23_00-31-22_2026-midterm-voter-guide-is-out/video.mp4": {
    "notes": [
@@ -3312,6 +3952,61 @@
       "c_intensity": 4.0,
       "c_quote": "it would be a certainly a dishonest election. If they don't correct it"
      }
+    },
+    {
+     "id": "4fa3876c",
+     "created": "2026-11-27 10:39:00",
+     "coder": "Coder B",
+     "t": 0.0,
+     "text": "Interviewer asks whether Republicans should refuse to seat Peltola if she wins.",
+     "vals": {
+      "c_fr_democracy": true,
+      "c_speaker": "News anchor or clip",
+      "c_intensity": 2.0
+     }
+    },
+    {
+     "id": "bdba3004",
+     "created": "2026-11-27 10:40:00",
+     "coder": "Coder B",
+     "t": 9.3,
+     "text": "Trump says she shouldn't have been allowed to run: 'It's so unfair.'",
+     "vals": {
+      "c_mo_fair": true,
+      "c_fr_democracy": true,
+      "c_speaker": "Politician",
+      "c_intensity": 3.0,
+      "c_quote": "It's so unfair."
+     }
+    },
+    {
+     "id": "2cd00be4",
+     "created": "2026-11-27 10:41:00",
+     "coder": "Coder B",
+     "t": 25.0,
+     "text": "Claims a second Dan Sullivan was put on the ballot 'as a fraud', with Schumer.",
+     "vals": {
+      "c_ev_unverif": true,
+      "c_po_motive": true,
+      "c_fr_integrity": true,
+      "c_speaker": "Politician",
+      "c_intensity": 4.0,
+      "c_quote": "He was just put there as a fraud."
+     }
+    },
+    {
+     "id": "c72e2453",
+     "created": "2026-11-27 10:42:00",
+     "coder": "Coder B",
+     "t": 64.6,
+     "text": "Won't commit to the result: the election is 'dishonest' unless this is 'corrected'.",
+     "vals": {
+      "c_fr_democracy": true,
+      "c_fr_integrity": true,
+      "c_po_stakes": true,
+      "c_speaker": "Politician",
+      "c_intensity": 4.0
+     }
     }
    ],
    "memo": "AP clip of Trump speaking to reporters at Joint Base Andrews; the reporter's questions are the only mediating voice, there is no fact-check in the clip itself (the description supplies context). Trump repeatedly asserts fraud and conspiracy involving Democrats and Schumer, and declines to commit to accepting results. Polarizing content comes from the speaker, while the outlet's presentation is neutral, so coded high rhetoric intensity but a moderate overall score.",
@@ -3324,7 +4019,22 @@
     "p_polar": 4.0,
     "p_tone": "Angry"
    },
-   "props_by": "Coder A"
+   "props_by": "Coder A",
+   "reliability": {
+    "Coder B": {
+     "props": {
+      "p_issue": "Voting and election rules",
+      "p_creator": "News outlet",
+      "p_lean": "Center",
+      "p_format": "News clip",
+      "p_polar": 4.0,
+      "p_tone": "Angry"
+     }
+    }
+   },
+   "done_by": {
+    "Coder B": true
+   }
   },
   "youtube/USATODAY/2026-11-10_17-16-54_aoc-reacts-to-midterm-election-resulting/video.mp4": {
    "notes": [
@@ -3817,10 +4527,37 @@
     }
    },
    "props_by": "Coder A"
+  },
+  "tiktok/cnbc/2026-12-03_17-20-09_ceo-jensen-huang-defended-the-companys/video.mp4": {
+   "notes": [
+    {
+     "id": "329c9344",
+     "created": "2026-12-03 17:43:33",
+     "coder": "Coder A",
+     "t": 3.66,
+     "text": "jensen huang is here",
+     "vals": {},
+     "shots": []
+    }
+   ],
+   "memo": "",
+   "done": false
   }
  },
  "archive": [],
  "codebook_log": [],
- "schema_version": 0,
- "imports": []
+ "schema_version": 1,
+ "imports": [
+  {
+   "at": "2026-12-03 16:33:17",
+   "by": "Coder A",
+   "coder": "Coder B",
+   "videos": 10,
+   "notes": 42,
+   "replaced": 0,
+   "missing": 0,
+   "missing_examples": [],
+   "codes_added": 0
+  }
+ ]
 }

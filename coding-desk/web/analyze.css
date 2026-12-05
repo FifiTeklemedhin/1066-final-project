@@ -104,6 +104,8 @@
 .an-irr td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; vertical-align: middle; }
 .an-irr tr.row { cursor: pointer; } .an-irr tr.row:hover td { background: var(--sunk); }
 .an-irr td.kbar { width: 230px; padding-top: 2px; padding-bottom: 2px; }
+.an-irr td.kval { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.an-irr td.kval small { display: block; font-size: 11px; }
 .an-irr .kl { color: var(--muted); text-align: left; white-space: nowrap; }
 
 /* drill-down drawer */

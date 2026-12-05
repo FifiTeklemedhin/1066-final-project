@@ -73,7 +73,7 @@ class ExportTests(unittest.TestCase):
     def test_coders_column_lists_who_actually_coded(self):
         rows = {r["video_file"]: r for r in read_csv(self.m.build_videos_export())}
         for key, v in self.m.state["videos"].items():
-            expected = "; ".join(sorted({n["coder"] for n in v.get("notes", [])}, key=str.lower))
+            expected = "; ".join(c.lower() for c in sorted({n["coder"] for n in v.get("notes", [])}, key=str.lower))   # exports write coder names in lowercase
             self.assertEqual(rows[key]["coders"], expected)
         uncoded = [r for k, r in rows.items() if k not in self.m.state["videos"]]
         self.assertTrue(uncoded and all(r["coders"] == "" for r in uncoded), "uncoded videos have no coders")
