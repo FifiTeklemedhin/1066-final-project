@@ -41,15 +41,55 @@ coding-desk/            the app
 
 The coding in `coding-desk/coding_data/` is **mock data** written to test the app. The videos are real, but the notes are not findings (see [MOCK_STUDY.md](coding-desk/MOCK_STUDY.md)).
 
-## Tests
+## Testing
 
-From `coding-desk/`:
+78 automated tests, run from `coding-desk/`:
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-The JavaScript analysis tests need Node.js and run as part of the suite above.
+Every test runs against a temporary copy with a synthetic corpus, never against your projects. The JavaScript tests need Node.js; without it they are skipped.
+
+| Area | What the tests check |
+|---|---|
+| Spreadsheets (`test_exports.py`) | Every note joins to exactly one video; sub-code roll-up on and off; short column names valid for R and Stata; formula-like text neutralized; export failures reported, not hidden |
+| Analysis math (`test_analysis_js.py`, `tests/js/`) | Kappa, log-odds and TF-IDF unit tests; the Analyze tab's code counts match the CSV exports exactly |
+| Team coding (`test_team.py`) | Properties and "finished" kept per coder; blind coding; exporting and merging coder files; re-import replaces; codes matched by path |
+| Codebook and server (`test_codebook_and_server.py`) | Removing and restoring codes; change history; saves from a stale tab refused; projects kept separate; token and local-host checks |
+| Collectors (`test_collectors.py`) | TikTok and YouTube link handling; readable folder names; skipped videos aren't saved |
+| Screenshots, renaming, core (`test_screenshots.py`, `test_rename.py`, `test_core.py`) | Only real images saved and served; renaming the library keeps coding attached; code trees, number ranges, caption cleanup |
+| Regressions (`test_regressions.py`) | Coder names matched regardless of case and written lowercase in exports; each coder's own memo; adding, editing and deleting notes over HTTP; every control the page's script uses exists; the layout of each page keeps its parts |
+
+I also tested by hand in Chrome on macOS: collecting from TikTok and YouTube, coding the mock study (two coders, 20 double-coded videos) and a 400-video synthetic stress test, and checking each Analyze view against the spreadsheets.
+
+## Known limitations
+
+- **Agreement is per video, not per moment.** Intercoder reliability asks whether both coders used a code somewhere in a video. It doesn't match notes made at different seconds, so it can't tell whether two coders tagged the same moment.
+- **The mock study is not research.** The coding in `coding_data/` was written to test the app; it is not a finding.
+- **Collecting depends on the platforms.** TikTok often blocks automated downloads, and both sites change without notice. The app updates its downloader and lists what to try, but some downloads will still fail.
+- **Windows has no app yet.** On Windows you start Coding Desk from `coding.bat`; only the Mac has a double-click app. I tested mainly on macOS.
+- **"Finished only" uses the first coder.** In Analyze, the "Finished only" filter uses the status of the video's first coder, not each coder's own.
+- **Charts are leads, not tests.** Distinctive words and code networks show patterns to look into; they are not significance tests.
+
+## Next steps
+
+1. **Test with researchers.** Have two or three qualitative researchers code a real sample and note where they get stuck.
+2. **UX fine-tuning.** Short guides for the Collect and Code pages; move features people miss to where they look first.
+3. **One-click start on Windows**, like the Mac app.
+4. **Moment-level agreement.** Match two coders' notes within a few seconds of each other, alongside the current per-video agreement.
+5. **Code sequences.** Show which codes tend to follow which within a video (for example, a threat followed by a call to action), using the timestamps the app already records.
+
+## Credits
+
+- **Downloads:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) for TikTok and YouTube videos and captions; [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) for joining video and audio; [Playwright](https://playwright.dev/python/) for reading TikTok comments.
+- **Methods:**
+  - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1). Used for kappa and its approximate standard error.
+  - Landis, J. R., & Koch, G. G. (1977). The measurement of observer agreement for categorical data. *Biometrics*, 33(1). Used for the "rough band" labels.
+  - Monroe, B. L., Colaresi, M. P., & Quinn, K. M. (2008). Fightin' words. *Political Analysis*, 16(4). Used for distinctive words (weighted log-odds).
+  - Entman, R. M. (1993). Framing: Toward clarification of a fractured paradigm. *Journal of Communication*, 43(4). Used for the framing codes in the mock codebook.
+- **AI assistance:** I used Claude (Anthropic) through Claude Code to help write and test code, draft this README and the slides, and plan the demo. I reviewed and tested what it produced.
+- No code was copied from online tutorials. Everything else uses Python's standard library and plain JavaScript.
 
 ## Links
 
