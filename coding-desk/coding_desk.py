@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -1014,6 +1015,36 @@ def restore_archived(item_id: str) -> dict:
 
 
 # ------------------------------------------------------------------ team coding: per-coder answers, blind view, coder files
+def pick_folder(prompt: str = "Choose a folder", start: str = "") -> str | None:
+    """Show the computer's own folder picker (the browser can't reveal full paths). Returns the chosen path, or None if
+    the person cancelled. Raises RuntimeError when no picker is available on this computer."""
+    try:
+        if sys.platform == "darwin":
+            script = f'POSIX path of (choose folder with prompt {json.dumps(prompt)}'
+            if start and Path(start).is_dir():
+                script += f' default location (POSIX file {json.dumps(str(Path(start)))})'
+            r = subprocess.run(["osascript", "-e", script + ")"], capture_output=True, text=True, timeout=600)
+            if r.returncode != 0:
+                if "-128" in r.stderr or "cancel" in r.stderr.lower():   # the person pressed Cancel
+                    return None
+                raise RuntimeError(r.stderr.strip() or "The folder picker didn't open.")
+            return r.stdout.strip().rstrip("/") or None
+        if os.name == "nt":
+            ps = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                  f"$d.Description = {json.dumps(prompt)}; " + (f"$d.SelectedPath = {json.dumps(str(Path(start)))}; " if start else "")
+                  + "if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }")
+            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True, timeout=600)
+            return r.stdout.strip() or None
+        import tkinter, tkinter.filedialog                   # Linux and others
+        root = tkinter.Tk(); root.withdraw()
+        try:
+            return tkinter.filedialog.askdirectory(title=prompt, initialdir=start or None) or None
+        finally:
+            root.destroy()
+    except (OSError, ImportError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"No folder picker available here ({type(e).__name__}). Type the path instead.")
+
+
 def me() -> str:
     return state["settings"].get("coder_name", "")
 
@@ -1903,7 +1934,7 @@ INDEX_HTML = r'''<!doctype html>
       <label class="fld2"><span>Arrow-key jump (seconds)</span><input type="number" id="sSeek" min="0.5" max="60" step="0.5"></label>
     </div>
     <small id="sMetaNow" hidden></small>
-    <label class="fld2"><span>Videos folder</span><input type="text" id="sLib" placeholder="Leave blank to use the library the Collect tab saves to"><small id="sLibNow"></small></label>
+    <div class="fld2"><label for="sLib">Videos folder</label><div class="trow"><input type="text" id="sLib" placeholder="Leave blank to use the library the Collect tab saves to"><button type="button" id="sLibPick">Choose&hellip;</button><button type="button" id="sLibReset" class="ghost" title="Use the library the Collect tab saves to">Use default</button></div><small id="sLibNow"></small></div>
     <div class="fld2"><span>When a box is left empty, save it as:</span></div>
     <div class="row2">
       <label class="fld2"><span>Yes/no columns</span><select id="sBool"><option value="0">0 (ticked = 1)</option><option value="FALSE">FALSE (ticked = TRUE)</option><option value="no">no (ticked = yes)</option><option value="blank">blank (ticked = 1)</option></select></label>
@@ -2610,6 +2641,14 @@ $("btnSettings").onclick = () => {
   api("/api/team").then(t => fillCoderList(t.coders)).catch(() => {});
   $("sCoder").value = s.coder_name; $("sSeek").value = s.seek_step; $("sLib").value = s.library_path;
   $("sLibNow").textContent = "Using: " + S.info.library_path + (S.info.library_exists ? "" : "  (folder not found)");
+  $("sLibPick").onclick = async () => {
+    const b = $("sLibPick"); b.disabled = true; b.textContent = "Choosing\u2026";
+    try { const r = await api("/api/pick-folder", { prompt:"Choose the folder of videos to code", start:$("sLib").value || S.info.library_path });
+          if (r.path) $("sLib").value = r.path; }
+    catch (err) { toast(err.message); }
+    finally { b.disabled = false; b.innerHTML = "Choose&hellip;"; }
+  };
+  $("sLibReset").onclick = () => { $("sLib").value = ""; };
   $("sBool").value = s.empty_bool; $("sNum").value = s.empty_number; $("sText").value = s.empty_text;
   $("sPause").checked = s.pause_on_typing; $("sResume").checked = s.resume_after_save; $("sRepeat").checked = !!s.repeat_video_info; $("sRollup").checked = s.rollup_codes !== false; $("sCols").value = s.column_names || "full";
   $("sMetaNow").textContent = (s.metadata_fields || []).length + " fields chosen";
@@ -3249,6 +3288,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": str(e)}, 400)
                 save_state()
                 return self._json({"shot": shot})
+            if path == "/api/pick-folder":                   # Settings > Videos folder > Choose...
+                try:
+                    chosen = pick_folder(str(body.get("prompt") or "Choose a folder")[:200], str(body.get("start") or ""))
+                except RuntimeError as e:
+                    return self._json({"error": str(e)}, 501)
+                return self._json({"path": chosen, "cancelled": chosen is None})
             if path == "/api/quit":                      # the app has no Terminal window to close: stop cleanly from the page
                 def _quit():
                     flush_exports()

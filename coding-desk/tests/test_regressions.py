@@ -228,6 +228,63 @@ class CodingOverHttpTests(unittest.TestCase):
         self.assertEqual(self.m.props_for(v, "Coder Q"), before, "Coder R's answers never overwrite Coder Q's")
 
 
+# ---------------------------------------------------------------- folder picker
+class FolderPickerTests(unittest.TestCase):
+    """The computer's own folder dialog, faked here so tests never open a window."""
+    def setUp(self):
+        self.ctx = TempApp()
+        self.m = self.ctx.__enter__()
+
+    def tearDown(self):
+        self.ctx.__exit__(None, None, None)
+
+    def fake(self, returncode=0, stdout="", stderr=""):
+        import types
+        calls = []
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+        self.m.subprocess = types.SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+        self.m.sys = types.SimpleNamespace(platform="darwin")
+        return calls
+
+    def test_chosen_folder_is_returned_without_trailing_slash(self):
+        calls = self.fake(stdout="/Users/me/Videos for study/\n")
+        self.assertEqual(self.m.pick_folder("Pick"), "/Users/me/Videos for study")
+        self.assertEqual(calls[0][0], "osascript")
+
+    def test_cancel_returns_none(self):
+        self.fake(returncode=1, stderr="execution error: User canceled. (-128)")
+        self.assertIsNone(self.m.pick_folder())
+
+    def test_other_failures_are_reported(self):
+        self.fake(returncode=1, stderr="something broke")
+        with self.assertRaises(RuntimeError):
+            self.m.pick_folder()
+
+    def test_prompt_and_start_folder_are_quoted_safely(self):
+        calls = self.fake(stdout="/tmp\n")
+        self.m.pick_folder('Say "hi"', start=str(APP))
+        script = calls[0][-1]
+        self.assertIn('\\"hi\\"', script)
+        self.assertIn("default location", script)
+
+    def test_endpoint_returns_the_path_or_cancelled(self):
+        srv = Server(self.m)
+        try:
+            self.m.pick_folder = lambda *a: "/chosen/folder"
+            self.assertEqual(srv.post("/api/pick-folder", {})[2], {"path": "/chosen/folder", "cancelled": False})
+            self.m.pick_folder = lambda *a: None
+            self.assertEqual(srv.post("/api/pick-folder", {})[2], {"path": None, "cancelled": True})
+            def broken(*a):
+                raise RuntimeError("no picker")
+            self.m.pick_folder = broken
+            self.assertEqual(srv.post("/api/pick-folder", {})[0], 501)
+            self.assertEqual(srv.post("/api/pick-folder", {}, token=False)[0], 403)
+        finally:
+            srv.close()
+
+
 # ---------------------------------------------------------------- the page: structure and wiring
 class PageStructureTests(unittest.TestCase):
     @classmethod
@@ -316,6 +373,11 @@ class PageStructureTests(unittest.TestCase):
         dlg = self.block('<dialog id="dlgSettings">', "</dialog>")
         self.assertIn('id="btnCodebook"', dlg); self.assertIn('id="btnMeta"', dlg)
         self.assertNotIn("Quit", dlg)
+
+    def test_videos_folder_has_a_folder_picker(self):
+        dlg = self.block('<dialog id="dlgSettings">', "</dialog>")
+        self.assertIn('id="sLib"', dlg); self.assertIn('id="sLibPick"', dlg); self.assertIn('id="sLibReset"', dlg)
+        self.assertIn('"/api/pick-folder"', self.script)
 
     def test_coder_name_boxes_suggest_existing_coders(self):
         self.assertIn('id="sCoder" list="coderList"', self.markup)
