@@ -19,6 +19,11 @@ __pycache__/
 *.part
 *.ytdl
 
+# Exception: the Mock study's videos are included so first-time users can play them.
+# Files over 50 MB stay out (GitHub's limit); the one left out has no coding.
+!coding-desk/projects/mock_study/library/**/*.mp4
+coding-desk/projects/mock_study/library/tiktok/bookswithamanda212/**/*.mp4
+
 # Browser login cookies: never commit
 **/browser-profile/
 
@@ -36,3 +41,4 @@ coding-desk/projects/*
 !coding-desk/projects/mock_study/
 # Backups the rename tool makes before changing coding_data.json
 **/coding_data.before-rename-*.json
+~$*

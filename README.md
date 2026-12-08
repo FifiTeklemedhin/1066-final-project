@@ -38,7 +38,7 @@ coding-desk/               the app: everything a user needs is at this level
     └── tools/             Mac app builder, library rename tool, synthetic test-data generator
 ```
 
-Your own projects stay on your computer: only `projects/mock_study/` is in git. Downloaded `.mp4` files are never committed.
+Your own projects stay on your computer: only `projects/mock_study/` is in git. Its 39 videos are included so you can play them right away; one uncoded video over 50 MB is left out. Videos you collect yourself are never committed.
 
 The coding in `coding-desk/projects/mock_study/` is **mock data** written to test the app. The videos are real, but the notes are not findings (see [MOCK_STUDY.md](coding-desk/projects/mock_study/MOCK_STUDY.md)).
 

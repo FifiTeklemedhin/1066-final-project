@@ -1,18 +1,19 @@
 # Coding Desk: presentation and demo flow
 
-Total: **under 5 minutes**. Slides about 2:05 (1:50 without slide 6), demo about 3:00.
+Total: **under 5 minutes**. Slides about 2:25 (2:10 without the last slide), demo about 3:00.
 Deck: https://claude.ai/artifact/ChHqXZu2BxCsESNFBreyhV (speaker notes are on each slide).
 
-## Slides (about 2:05)
+## Slides (about 2:25)
 
 | # | Slide | Say (short) | Time |
 |---|---|---|---|
 | 1 | Coding Desk | What it is in one sentence. | 0:10 |
-| 2 | The problem | Researchers collect, code (label what happens at each moment) and compare. Mostly by hand; no free tool does all three. | 0:20 |
-| 3 | Each tool covers one piece | NVivo: paid, no TikTok. QualCoder: text-first. Downloaders: collect only. Coding Desk: all three, free, videos kept. | 0:20 |
-| 4 | One local app, three steps | Double-click to open; readable folders; transcript follows along; coder agreement. This is the flow you're about to see. | 0:25 |
-| 5 | Three choices shaped the build | Local-first; moments plus a code tree into clean spreadsheets; every chart leads back to evidence. | 0:35 |
-| 6 | What's next | Researcher testing, UX fine-tuning, one click on Windows. Peer presentation only: drop it from the Dec 7 submission. | 0:15 |
+| 2 | What is coding? | A politician's quote becomes coded rows (us vs. them, threat, call to action) that can be counted across videos. | 0:20 |
+| 3 | The problem | Researchers collect, code (label what happens at each moment) and compare. Mostly by hand; no free tool does all three. | 0:20 |
+| 4 | Each tool covers one piece | NVivo: paid, no TikTok. QualCoder: text-first. Downloaders: collect only. Coding Desk: all three, free, videos kept. | 0:20 |
+| 5 | One local app, three steps | Double-click to open; readable folders; transcript follows along; coder agreement. This is the flow you're about to see. | 0:25 |
+| 6 | Three choices shaped the build | Local-first; moments plus a code tree into clean spreadsheets; every chart leads back to evidence. | 0:35 |
+| 7 | What's next | Researcher testing, UX fine-tuning, one click on Windows. Peer presentation only: drop it from the Dec 7 submission. | 0:15 |
 
 ## Demo (about 3:00): one story, following the problem statement
 
@@ -30,7 +31,7 @@ Each part answers one piece of the problem slide: collecting, coding, comparing.
 2. Play it. Point at the transcript: *"The words scroll along with the video."* When he says "Jim Crow", press **N**: the video pauses and the time is captured.
 3. Type a short note, e.g. *"Historical analogy casts the bill as voter suppression."*
 4. In **Add a code**, click **▸ Polarizing rhetoric**, then **▸ Moralization**, then **Fairness / cheating**. Set **Intensity** to 4.
-5. Click **Screenshot** (or **Alt+S**; plain S would type into the note) to attach the exact frame, then click back in the note and press **Enter**. Point at the new row: time, note, code tag and screenshot, all saved on this computer (the replicability point from slide 4).
+5. Click **Screenshot** (or **Alt+S**; plain S would type into the note) to attach the exact frame, then click back in the note and press **Enter**. Point at the new row: time, note, code tag and screenshot, all saved on this computer (the replicability point from slide 5).
 
 ### 3. Analyze: 1:30–2:35 (answers "comparing codes across groups"; shows key decision 3)
 1. Click **Analyze** → **Compare groups**. Set **Compare by** to **Apparent political lean**.
