@@ -10,6 +10,17 @@ Everything stays on the researcher's computer. Nothing is uploaded.
 
 CS 1066 final project.
 
+## New to research? What "coding" means
+
+"Coding" here has nothing to do with programming. In social science, **coding** means labeling pieces of qualitative data (videos, interviews, text) with short category names, so that messy material can be counted and compared.
+
+- A **code** is one label, like *Humor*, *Us vs. them* or *Call to action*.
+- A **codebook** is the list of codes a study uses, with what each one means. Codes can be nested: *Humor › Sarcasm*.
+
+Example: a politician says *"They want to take away your vote. Call your senator today."* A researcher pauses at 0:38 and tags it **Us vs. them** and **Call to action**. After coding hundreds of videos this way, they can ask questions with numbers, like "do left-leaning videos use *Us vs. them* more than right-leaning ones?"
+
+Coding Desk makes that loop fast: watch, pause, tag, and every tag lands in a spreadsheet.
+
 ## Start it
 
 - **Mac:** double-click `coding-desk/Coding Desk.app`.
