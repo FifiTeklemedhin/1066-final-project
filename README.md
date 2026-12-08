@@ -44,7 +44,7 @@ The coding in `coding-desk/projects/mock_study/` is **mock data** written to tes
 
 ## Testing
 
-92 automated tests, run from `coding-desk/app/`:
+95 automated tests, run from `coding-desk/app/`:
 
 ```bash
 python3 -m unittest discover -s tests -v

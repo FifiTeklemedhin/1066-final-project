@@ -426,6 +426,8 @@ def download_video(job, target_url, vid, opts):
         full = next(iter(full["entries"]))
     vid = str(full.get("id", vid))
     inc = OUT / ".incoming" / vid
+    if opts.get("captions") and inc.is_dir() and not any(inc.glob(f"{vid}*.vtt")) and not any(inc.glob(f"{vid}*.srt")):
+        _retry_captions(job, target_url, opts)       # during long batches TikTok sometimes leaves captions out of the page
     got = sorted(inc.glob(f"{vid}.*")) if inc.is_dir() else []
     video = next((f for f in got if f.suffix.lower() in (".mp4", ".webm", ".mov", ".m4v")), None)
     if not video:
@@ -454,6 +456,18 @@ def download_video(job, target_url, vid, opts):
     vfile = str(target.relative_to(ROOT))
     append_csv(row_from_info(full, "ok", vfile, str(jfile.relative_to(ROOT)), ";".join(caps)))
     return full, vfile
+
+
+def _retry_captions(job, target_url, opts):
+    """Ask once more for captions only (no video), after a short pause. Never fails the video."""
+    try:
+        time.sleep(2)
+        o = make_opts(job, opts)
+        o.update(skip_download=True, sleep_interval=0, max_sleep_interval=0)
+        with yt_dlp.YoutubeDL(o) as ydl:
+            ydl.extract_info(target_url, download=True)
+    except Exception:
+        pass
 
 
 def _drop(folder: Path):

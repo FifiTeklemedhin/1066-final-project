@@ -93,3 +93,53 @@ class DownloadRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TikTokCaptionRetryTests(unittest.TestCase):
+    """TikTok sometimes leaves captions out during long batches: ask once more, captions only."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.saved = (tiktok.ROOT, tiktok.OUT, tiktok.CSV_PATH, tiktok.COMMENTS_CSV, tiktok.COMMENTS_LOG, tiktok.yt_dlp, tiktok.time.sleep)
+        tiktok.set_home(self.tmp)
+        tiktok.time.sleep = lambda s: None
+        self.calls = []
+        test = self
+
+        class FakeYDL:
+            def __init__(self, o): self.o = o
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def extract_info(self, url, download=True):
+                test.calls.append(bool(self.o.get("skip_download")))
+                inc = Path(self.o["outtmpl"]).parent.parent / "123"
+                inc.mkdir(parents=True, exist_ok=True)
+                if not self.o.get("skip_download"):
+                    (inc / "123.mp4").write_bytes(b"x")
+                elif test.second_has_caps:
+                    (inc / "123.eng-US.vtt").write_text("WEBVTT\n")
+                return {"id": "123", "uploader": "someone", "timestamp": 1700000000, "title": "hello there"}
+        tiktok.yt_dlp = types.SimpleNamespace(YoutubeDL=FakeYDL)
+
+    def tearDown(self):
+        (tiktok.ROOT, tiktok.OUT, tiktok.CSV_PATH, tiktok.COMMENTS_CSV, tiktok.COMMENTS_LOG, tiktok.yt_dlp, tiktok.time.sleep) = self.saved
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def job(self):
+        return {"id": "j", "items": [], "note": "", "last_error": "", "cancel": False}
+
+    def test_missing_captions_are_fetched_again(self):
+        self.second_has_caps = True
+        full, vfile = tiktok.download_video(self.job(), "https://www.tiktok.com/@someone/video/123", "123", {"captions": True})
+        self.assertEqual(self.calls, [False, True])
+        self.assertTrue(list((self.tmp / "tiktok").glob("someone/*/captions.eng-US.vtt")))
+
+    def test_no_retry_when_captions_are_off(self):
+        self.second_has_caps = True
+        tiktok.download_video(self.job(), "https://www.tiktok.com/@someone/video/123", "123", {"captions": False})
+        self.assertEqual(self.calls, [False])
+
+    def test_video_still_saved_when_retry_finds_none(self):
+        self.second_has_caps = False
+        full, vfile = tiktok.download_video(self.job(), "https://www.tiktok.com/@someone/video/123", "123", {"captions": True})
+        self.assertTrue((self.tmp / "tiktok" / vfile).exists())
