@@ -7,11 +7,18 @@ Starting it
   Mac: double-click "Coding Desk.app" (in this folder; you can drag it to your Dock, but keep the app itself here).
        It opens in your browser with no Terminal window. The first time, it sets itself up (about a minute; a
        notification says so). If macOS says it can't check the app, right-click it > Open > Open, once.
-       To stop: Settings > Quit Coding Desk. Opening the app again while it runs just brings the page back.
+       To stop: the Quit button at the top. Opening the app again while it runs just brings the page back.
        If something goes wrong, details are in ~/Library/Logs/Coding Desk.log.
-       (The app can be rebuilt with:  python3 tools/make_app.py )
-  Mac, the older way: double-click coding.command (shows a Terminal window; close it to stop).
-  Windows: double-click coding.bat. A page opens in your browser. Close the black window to stop.
+       (The app can be rebuilt with:  python3 app/tools/make_app.py )
+  Windows: double-click "Start on Windows.bat". A page opens in your browser. Close the black window to stop.
+  Troubleshooting on a Mac: app/start-manually/coding.command starts it with a Terminal window, so you can see
+  what it's doing (close the window to stop).
+
+What's in this folder
+  Coding Desk.app, Start on Windows.bat   the two ways to start it
+  projects/                               your work: one folder per project, each with library/ (the videos)
+                                          and coding_data/ (your coding and the spreadsheets)
+  app/                                    the program itself; you never need to open it
 
   You need Python 3.10 or newer (https://www.python.org/downloads/). For YouTube you also need
   Node.js (https://nodejs.org, the LTS installer); the Collect tab warns you if it can't find it.
@@ -25,11 +32,13 @@ added to its address, e.g. http://127.0.0.1:8766/?tour=1)
 Projects
   The menu at the top left switches projects. Each project has its own videos and its own coding, so separate studies
   don't mix. "+ New project..." makes an empty one (it starts with your current settings and the starter codebook).
-  The main project is the library/ and coding_data/ folders here; other projects live in projects/<name>/.
+  Projects live in projects/<name>/. When you make a new one you can also choose to store it somewhere else
+  (for example a shared drive): it still shows in the menu. A fresh download opens the "Mock study" project,
+  which is test data for trying the app (see projects/mock_study/MOCK_STUDY.md).
 
 Test data
-  tools/make_stress_corpus.py builds a large SYNTHETIC project ("Stress test (synthetic)": 400 placeholder videos,
-  ~135 codes, ~5,000 notes, three coders) for trying the app at scale. Run:  .venv/bin/python tools/make_stress_corpus.py
+  app/tools/make_stress_corpus.py builds a large SYNTHETIC project ("Stress test (synthetic)": 400 placeholder videos,
+  ~135 codes, ~5,000 notes, three coders) for trying the app at scale. From app/ run:  .venv/bin/python tools/make_stress_corpus.py
   Its patterns are planted on purpose (see the top of the script), so nothing in it is a finding.
 
 Collect tab
@@ -40,7 +49,8 @@ Collect tab
   or a youtu.be short link.
   New videos appear in the Code tab automatically.
 
-  Everything is saved in the library folder:
+  Everything is saved in the project's library folder (or the folder chosen in Settings > Videos folder, which is
+  also where the Code tab reads from):
     library/<tiktok or youtube>/<creator handle>/<posted date-time>_<first words of the title>/
         video.mp4, details.json (every field the platform gave), captions, transcript.txt, comments.csv
       e.g. library/youtube/48news/2026-02-02_23-37-51_chuck-schumer-says-the-save-act/video.mp4
@@ -48,17 +58,17 @@ Collect tab
   Names are readable and searchable (sort by name for date order; search title words in Finder). Each is unique:
   a creator plus the second a video was posted identifies it (a -2 is added if two ever match). The platform's own
   video id is in details.json and metadata.csv. Libraries saved by older versions (long numbers) can be renamed,
-  with all coding kept attached, by quitting Coding Desk and running:  python3 tools/rename_library.py
+  with all coding kept attached, by quitting Coding Desk and running from app/:  python3 tools/rename_library.py
   (it shows the plan first; add --apply to do it, --project <name> for another project).
 
   Comments: YouTube needs no login. TikTok opens a separate Chrome window the first time; log in there
-  (use a research account, not your personal one). That login stays in the browser-profile folder.
+  (use a research account, not your personal one). That login stays in app/browser-profile (never shared or committed).
   Please check your school's and the platforms' rules on collecting data before large pulls.
 
 Code tab
   N, or just start typing   pause the video and capture the time
   S (Alt+S while typing)    save the current frame as a screenshot (attaches to the note you're writing;
-                            all of them are in This video, coding_data/screenshots and the zip download)
+                            all of them are in the Video notes tab, coding_data/screenshots and the zip download)
   Alt+C                     find or create a code (type: Humor > Dark humor to make a sub-code)
   Enter                     save the note (Shift+Enter = new line, Esc = cancel)
   Alt+1 ... Alt+9           toggle the codes you gave a hotkey
@@ -95,7 +105,7 @@ Team coding
       codes are matched by name if their ids differ, new ones are added and logged; videos not in your library are listed)
   Each coder keeps their own video properties and "finished" status. Compare coders in Analyze > Intercoder reliability.
 
-Your coding autosaves to coding_data/ (with a backup copy). It always keeps three spreadsheets up to date there:
+Your coding autosaves to the project's coding_data/ folder (with a backup copy). It always keeps three spreadsheets up to date there:
   videos.csv       one row per video: its metadata, your video properties, memo, progress
   coded_notes.csv  one row per coded moment: timestamp, note and your codes
   codebook.csv     what every column means
@@ -112,7 +122,7 @@ Text that starts with = + - or @ gets a leading apostrophe (') in the CSVs, so E
 of running it as a formula. If the spreadsheets can't be updated (e.g. a CSV is open in Excel), a red notice says so.
 
 Running the tests (for anyone changing the code)
-  From this folder:   python3 -m unittest discover -s tests -v
+  From the app folder:   cd app && python3 -m unittest discover -s tests -v
   Nothing to install. They build small synthetic projects in a temporary folder, so your real data is never touched.
   They check the export joins, sub-code roll-up, short column names, formula safety, codebook history (archive,
   restore, stale saves), projects, the server's safety checks, the collectors' link checking and "Saved"

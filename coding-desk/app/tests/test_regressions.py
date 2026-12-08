@@ -285,6 +285,89 @@ class FolderPickerTests(unittest.TestCase):
             srv.close()
 
 
+# ---------------------------------------------------------------- where downloads and projects are stored
+class StorageLocationTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx = TempApp()
+        self.m = self.ctx.__enter__()
+        self.base = Path(tempfile.mkdtemp(prefix="cd_where_"))
+
+    def tearDown(self):
+        shutil.rmtree(self.base, ignore_errors=True); self.ctx.__exit__(None, None, None)
+
+    def homes(self):
+        return {k: Path(c.ROOT).parent for k, c in self.m.COLLECTORS.items()}
+
+    def test_downloads_follow_the_videos_folder(self):
+        if not self.m.COLLECTORS:
+            self.skipTest("collectors unavailable")
+        srv = Server(self.m)
+        try:
+            chosen = self.base / "My scrapes"
+            srv.post("/api/settings", {"library_path": str(chosen)})
+            self.assertTrue(all(h == chosen for h in self.homes().values()), self.homes())
+            self.assertTrue(srv.get("/api/state")[2]["collect"]["reads_library"])
+            srv.post("/api/settings", {"library_path": ""})
+            self.assertTrue(all(h == self.m.LIBRARY_DIR for h in self.homes().values()))
+        finally:
+            srv.close()
+
+    def test_videos_folder_cannot_change_mid_download(self):
+        if not self.m.COLLECTORS:
+            self.skipTest("collectors unavailable")
+        col = next(iter(self.m.COLLECTORS.values()))
+        busy = col.busy
+        col.busy = lambda: True
+        srv = Server(self.m)
+        try:
+            status, _, body = srv.post("/api/settings", {"library_path": str(self.base)})
+            self.assertEqual(status, 409)
+            self.assertNotEqual(self.m.state["settings"].get("library_path"), str(self.base))
+            self.assertEqual(srv.post("/api/settings", {"coder_name": "Coder A"})[0], 200, "other settings still save")
+        finally:
+            col.busy = busy; srv.close()
+
+    def test_opening_a_project_points_downloads_at_its_videos_folder(self):
+        if not self.m.COLLECTORS:
+            self.skipTest("collectors unavailable")
+        pid = self.m.create_project("Field study")
+        self.m.set_project(pid, remember=False)
+        self.assertTrue(all(h == self.m.LIBRARY_DIR for h in self.homes().values()))
+        self.assertIn(pid, str(self.m.LIBRARY_DIR))
+
+    def test_a_project_can_be_stored_in_a_chosen_folder(self):
+        m = self.m
+        pid = m.create_project("Soc study", str(self.base))
+        folder = self.base / pid
+        self.assertTrue((folder / "project.json").is_file())
+        self.assertFalse((m.PROJECTS_DIR / pid).exists(), "nothing is created in Coding Desk's own projects folder")
+        listed = {p["id"]: p for p in m.list_projects()}
+        self.assertEqual(listed[pid]["name"], "Soc study")
+        m.set_project(pid, remember=False)
+        self.assertEqual(m.PROJECT, pid)
+        self.assertEqual(m.DATA_DIR, folder / "coding_data")
+        self.assertEqual(m.LIBRARY_DIR, folder / "library")
+
+    def test_a_second_project_with_the_same_name_gets_its_own_folder(self):
+        a = self.m.create_project("Twin", str(self.base)); b = self.m.create_project("Twin", str(self.base))
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(self.m._project_folder(a), self.m._project_folder(b))
+
+    def test_a_missing_folder_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.m.create_project("Nowhere", str(self.base / "does not exist"))
+
+    def test_creating_over_http_with_a_location(self):
+        srv = Server(self.m)
+        try:
+            status, _, body = srv.post("/api/project", {"create": "Over http", "location": str(self.base)})
+            self.assertEqual(status, 200)
+            self.assertTrue((self.base / body["current"] / "coding_data").is_dir())
+            self.assertEqual(srv.post("/api/project", {"create": "Bad", "location": str(self.base / "nope")})[0], 400)
+        finally:
+            srv.close()
+
+
 # ---------------------------------------------------------------- the page: structure and wiring
 class PageStructureTests(unittest.TestCase):
     @classmethod
@@ -358,6 +441,13 @@ class PageStructureTests(unittest.TestCase):
         self.assertEqual(prog.count('class="cfail"'), 2)
         self.assertEqual(prog.count("<ol>"), 2)
         self.assertNotIn("If downloads keep failing", self.block('data-form="tiktok"', "Progress <span"))
+
+    def test_progress_shows_page_links_and_long_links_cannot_stretch_the_page(self):
+        for plat in ("tiktok", "youtube"):
+            src = (APP / "collectors" / f"{plat}.py").read_text()
+            self.assertIn('job["current"] = t.get("webpage_url") or t.get("url") or url', src, plat)
+        self.assertIn(".collect .body { grid-template-columns:minmax(0,1fr); }", self.html)
+        self.assertIn("text-overflow:ellipsis", self.html[self.html.index(".jcur {"):][:200])
 
     def test_save_folder_is_shown_once(self):
         self.assertNotIn("Saving to <code>", self.script)

@@ -11,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-DIR = Path(__file__).resolve().parent.parent          # the coding-desk folder
+DIR = Path(__file__).resolve().parent.parent          # coding-desk/app: the program
 PORT = int(os.environ.get("CD_PORT", "8766"))
 URL = f"http://127.0.0.1:{PORT}/"
 LOG = Path.home() / "Library" / "Logs" / "Coding Desk.log"
@@ -65,7 +65,7 @@ def run(cmd, **kw) -> bool:
 def main():
     try:
         if not (DIR / "coding_desk.py").is_file():
-            dialog("Keep Coding Desk.app inside the coding-desk folder (next to coding_desk.py), then open it again.")
+            dialog("Keep Coding Desk.app inside the coding-desk folder (next to the app folder), then open it again.")
             return 1
     except PermissionError:
         blocked_help(); return 1

@@ -29,8 +29,10 @@ __pycache__/
 **/.incoming/
 
 # Which Coding Desk project is open (per computer)
-coding-desk/app_settings.json
-# Generated test data (rebuild with coding-desk/tools/make_stress_corpus.py)
-coding-desk/projects/stress_test/
+coding-desk/app/app_settings.json
+# Your own projects stay on your computer. Only the mock study (the test data graders can open) is in git.
+# The stress-test corpus is generated: rebuild it with coding-desk/app/tools/make_stress_corpus.py
+coding-desk/projects/*
+!coding-desk/projects/mock_study/
 # Backups the rename tool makes before changing coding_data.json
 **/coding_data.before-rename-*.json

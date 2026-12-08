@@ -1,5 +1,7 @@
 # Mock study: test data for Coding Desk
 
+This is the **Mock study** project (`coding-desk/projects/mock_study/`; pick "Mock study" in the app's project menu). Paths below are inside this folder.
+
 The coding in `coding_data/` is **mock data** for testing data organization and visualizations. The videos, captions,
 comments and metadata are real (collected with the Collect tab on 2026-11-26), but the codes and notes were written by AI
 "research assistants" following the codebook below. Don't use them as findings.

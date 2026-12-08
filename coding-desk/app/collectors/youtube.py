@@ -38,7 +38,7 @@ except ImportError:          # Coding Desk still runs; the Collect tab explains 
     yt_dlp = None
 
 APP_DIR = Path(__file__).resolve().parent.parent
-ROOT = APP_DIR / "library" / "youtube"      # videos sit in ROOT/<channel>/<post time>/ next to the spreadsheets
+ROOT = APP_DIR.parent / "projects" / "main" / "library" / "youtube"  # replaced by set_home(); videos sit in ROOT/<channel>/<post time>/
 OUT = ROOT
 INCOMING = OUT / ".incoming"   # temporary download area; videos are moved out of here
 CSV_PATH = ROOT / "metadata.csv"
@@ -140,6 +140,8 @@ def detect_ffmpeg():
             pass
         TOOLS.mkdir(exist_ok=True)
         link = TOOLS / ("ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg")
+        if link.is_symlink() and not link.exists():     # left over from before the folder moved
+            link.unlink()
         if not link.exists():
             try:
                 link.symlink_to(exe)
@@ -877,7 +879,7 @@ def run_job(job):
             for t in targets:
                 if job["cancel"]:
                     break
-                job["current"] = t.get("url") or t.get("webpage_url") or url
+                job["current"] = t.get("webpage_url") or t.get("url") or url      # the page link, not the temporary video-file address
                 collect_one(job, t, opts)
                 job["done"] += 1
                 time.sleep(max(0, opts.get("delay", 3) * 0.5))

@@ -13,37 +13,38 @@ CS 1066 final project.
 ## Start it
 
 - **Mac:** double-click `coding-desk/Coding Desk.app`.
-- **Windows:** double-click `coding-desk/coding.bat`.
+- **Windows:** double-click `coding-desk/Start on Windows.bat`.
 
-You need Python 3.10 or newer. The first launch installs the video downloader, which takes about a minute. The full user guide is in [coding-desk/README.md](coding-desk/README.md).
+You need Python 3.10 or newer. The first launch installs the video downloader, which takes about a minute. It opens the **Mock study** project, so there is coded data to look at right away. The full user guide is in [coding-desk/README.md](coding-desk/README.md).
 
 ## What's where
 
 ```
-README.md               this file
-journals/               project journals 1-3
-presentation/           slide deck link and demo flow
-coding-desk/            the app
-├── Coding Desk.app     Mac launcher (built by tools/make_app.py)
-├── coding.command      Mac launcher that shows a Terminal window
-├── coding.bat          Windows launcher
-├── coding_desk.py      the local web server and the Collect/Code pages
-├── collectors/         TikTok and YouTube downloaders, readable folder names
-├── web/                Analyze tab, analysis math, guided tour
-├── tests/              Python and JavaScript tests
-├── tools/              app builder, library rename tool, synthetic test-data generator
-├── library/            downloaded videos for the main project (the .mp4 files are not in git)
-├── coding_data/        the coding and the exported spreadsheets for the main project
-├── projects/           other projects, each with its own library/ and coding_data/
-├── README.md           user guide
-└── MOCK_STUDY.md       about the mock study's test data
+README.md                  this file
+journals/                  project journals 1-3
+presentation/              slide deck and demo flow
+coding-desk/               the app: everything a user needs is at this level
+├── Coding Desk.app        Mac: double-click to start
+├── Start on Windows.bat   Windows: double-click to start
+├── README.md              user guide
+├── projects/              your work: each project has its own videos (library/) and coding (coding_data/)
+│   └── mock_study/        test data for trying the app (see MOCK_STUDY.md inside)
+└── app/                   the program; users never need to open it
+    ├── coding_desk.py     the local web server and the Collect and Code pages
+    ├── collectors/        TikTok and YouTube downloaders
+    ├── web/               Analyze tab, analysis math, guided tour
+    ├── start-manually/    coding.command: start with a Terminal window, for troubleshooting
+    ├── tests/             Python and JavaScript tests
+    └── tools/             Mac app builder, library rename tool, synthetic test-data generator
 ```
 
-The coding in `coding-desk/coding_data/` is **mock data** written to test the app. The videos are real, but the notes are not findings (see [MOCK_STUDY.md](coding-desk/MOCK_STUDY.md)).
+Your own projects stay on your computer: only `projects/mock_study/` is in git. Downloaded `.mp4` files are never committed.
+
+The coding in `coding-desk/projects/mock_study/` is **mock data** written to test the app. The videos are real, but the notes are not findings (see [MOCK_STUDY.md](coding-desk/projects/mock_study/MOCK_STUDY.md)).
 
 ## Testing
 
-78 automated tests, run from `coding-desk/`:
+92 automated tests, run from `coding-desk/app/`:
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -59,16 +60,16 @@ Every test runs against a temporary copy with a synthetic corpus, never against 
 | Codebook and server (`test_codebook_and_server.py`) | Removing and restoring codes; change history; saves from a stale tab refused; projects kept separate; token and local-host checks |
 | Collectors (`test_collectors.py`) | TikTok and YouTube link handling; readable folder names; skipped videos aren't saved |
 | Screenshots, renaming, core (`test_screenshots.py`, `test_rename.py`, `test_core.py`) | Only real images saved and served; renaming the library keeps coding attached; code trees, number ranges, caption cleanup |
-| Regressions (`test_regressions.py`) | Coder names matched regardless of case and written lowercase in exports; each coder's own memo; adding, editing and deleting notes over HTTP; every control the page's script uses exists; the layout of each page keeps its parts |
+| Regressions (`test_regressions.py`) | Coder names matched regardless of case and written lowercase in exports; each coder's own memo; adding, editing and deleting notes over HTTP; downloads saved to the chosen videos folder; projects stored in a chosen folder; the folder picker; every control the page's script uses exists; the layout of each page keeps its parts |
 
 I also tested by hand in Chrome on macOS: collecting from TikTok and YouTube, coding the mock study (two coders, 20 double-coded videos) and a 400-video synthetic stress test, and checking each Analyze view against the spreadsheets.
 
 ## Known limitations
 
 - **Agreement is per video, not per moment.** Intercoder reliability asks whether both coders used a code somewhere in a video. It doesn't match notes made at different seconds, so it can't tell whether two coders tagged the same moment.
-- **The mock study is not research.** The coding in `coding_data/` was written to test the app; it is not a finding.
+- **The mock study is not research.** The coding in the Mock study was written to test the app; it is not a finding.
 - **Collecting depends on the platforms.** TikTok often blocks automated downloads, and both sites change without notice. The app updates its downloader and lists what to try, but some downloads will still fail.
-- **Windows has no app yet.** On Windows you start Coding Desk from `coding.bat`; only the Mac has a double-click app. I tested mainly on macOS.
+- **Windows has no app yet.** On Windows you start Coding Desk from `Start on Windows.bat`, which shows a command window; only the Mac has a double-click app. I tested mainly on macOS.
 - **"Finished only" uses the first coder.** In Analyze, the "Finished only" filter uses the status of the video's first coder, not each coder's own.
 - **Charts are leads, not tests.** Distinctive words and code networks show patterns to look into; they are not significance tests.
 

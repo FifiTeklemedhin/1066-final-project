@@ -33,7 +33,7 @@ VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
 
 
 def project_dirs(pid: str, app: Path = APP):
-    base = app if pid == "main" else app / "projects" / pid
+    base = app.parent / "projects" / pid           # app is coding-desk/app; projects sit next to it (main is projects/main)
     return base / "library", base / "coding_data"
 
 

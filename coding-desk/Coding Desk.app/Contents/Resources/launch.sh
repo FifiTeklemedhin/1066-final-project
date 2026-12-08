@@ -16,7 +16,7 @@ if [ -z "$PY" ]; then
   case "$r" in *"Get Python"*) open "https://www.python.org/downloads/" ;; esac
   exit 1
 fi
-"$PY" "$DIR/tools/launch_app.py" >>"$LOG" 2>&1
+"$PY" "$DIR/app/tools/launch_app.py" >>"$LOG" 2>&1
 rc=$?
 if [ $rc -ne 0 ] && tail -5 "$LOG" | grep -q "Operation not permitted"; then
   r="$(dialog "macOS isn't letting Coding Desk read its folder (it's in a protected place like Desktop or Documents).\n\nAllow Python in System Settings > Privacy & Security > Files and Folders, or move the coding-desk folder to your home folder." '"Open Privacy Settings", "OK"')"

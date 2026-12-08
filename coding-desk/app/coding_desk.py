@@ -42,19 +42,21 @@ except Exception as e:                  # coding still works without them
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("CD_PORT", "8766"))
-ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "coding_data"
+ROOT = Path(__file__).resolve().parent              # coding-desk/app: the program itself
+HOME = ROOT.parent                                  # coding-desk: what people see (the launchers, the guide, projects/)
+PROJECTS_DIR = HOME / "projects"
+MAIN_DIR = PROJECTS_DIR / "main"                    # the built-in "Main project"
+DATA_DIR = MAIN_DIR / "coding_data"
 DATA_FILE = DATA_DIR / "coding_data.json"
 NOTES_FILE = DATA_DIR / "coded_notes.csv"
 CODEBOOK_FILE = DATA_DIR / "codebook.csv"
 VIDEOS_FILE = DATA_DIR / "videos.csv"
 OLD_EXPORTS = (DATA_DIR / "coding_export.csv", DATA_DIR / "videos_export.csv")   # names used by earlier versions
 CODEBOOK_LOG_FILE = DATA_DIR / "codebook_changes.csv"
-LIBRARY_DIR = ROOT / "library"   # the Collect tab saves here: library/tiktok/..., library/youtube/...
+LIBRARY_DIR = MAIN_DIR / "library"   # the Collect tab saves here: library/tiktok/..., library/youtube/...
 PLATFORM_DIRS = ("tiktok", "youtube")
-# Projects: each has its own coding data and its own video library. The main project is the folders above (so data from
-# before projects existed stays where it was); others live in projects/<id>/. APP_SETTINGS remembers which one is open.
-PROJECTS_DIR = ROOT / "projects"
+# Projects: each has its own coding data and its own video library, in projects/<id>/ (or a folder the researcher chose).
+# APP_SETTINGS (kept inside app/, per computer) remembers which one is open.
 APP_SETTINGS = ROOT / "app_settings.json"
 PROJECT = "main"
 TOKEN = secrets.token_urlsafe(24)
@@ -1704,6 +1706,8 @@ INDEX_HTML = r'''<!doctype html>
   .jobhead { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; }
   .pill { font-size:12px; padding:1px 9px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
   .pill.running { color:var(--mark); border-color:var(--mark); } .pill.finished { color:var(--ok); border-color:var(--ok); }
+  .collect .body { grid-template-columns:minmax(0,1fr); } .collect .body > *, .collect .wrap > * { min-width:0; }   /* a long link can't stretch the page */
+  .job table { width:100%; } .job table td:last-child { overflow-wrap:anywhere; }
   .jcur { font:12px var(--mono); color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:3px; }
   .job table td { padding:5px 8px 5px 0; }
   .job td.st { white-space:nowrap; font-weight:650; width:1%; } .job td.st.ok { color:var(--ok); } .job td.st.fail { color:var(--bad); } .job td.st.skip { color:var(--muted); }
@@ -1934,7 +1938,7 @@ INDEX_HTML = r'''<!doctype html>
       <label class="fld2"><span>Arrow-key jump (seconds)</span><input type="number" id="sSeek" min="0.5" max="60" step="0.5"></label>
     </div>
     <small id="sMetaNow" hidden></small>
-    <div class="fld2"><label for="sLib">Videos folder</label><div class="trow"><input type="text" id="sLib" placeholder="Leave blank to use the library the Collect tab saves to"><button type="button" id="sLibPick">Choose&hellip;</button><button type="button" id="sLibReset" class="ghost" title="Use the library the Collect tab saves to">Use default</button></div><small id="sLibNow"></small></div>
+    <div class="fld2"><label for="sLib">Videos folder <small style="font-weight:400">(new downloads are saved here, and the Code tab reads from here)</small></label><div class="trow"><input type="text" id="sLib" placeholder="Leave blank to use the library the Collect tab saves to"><button type="button" id="sLibPick">Choose&hellip;</button><button type="button" id="sLibReset" class="ghost" title="Use the library the Collect tab saves to">Use default</button></div><small id="sLibNow"></small></div>
     <div class="fld2"><span>When a box is left empty, save it as:</span></div>
     <div class="row2">
       <label class="fld2"><span>Yes/no columns</span><select id="sBool"><option value="0">0 (ticked = 1)</option><option value="FALSE">FALSE (ticked = TRUE)</option><option value="no">no (ticked = yes)</option><option value="blank">blank (ticked = 1)</option></select></label>
@@ -1964,7 +1968,7 @@ INDEX_HTML = r'''<!doctype html>
 <dialog id="dlgTeam">
   <div class="dh">Team coding <button type="button" class="helpq" id="tHowBtn" aria-expanded="false" title="How team coding works">?</button></div>
   <div class="thowpop" id="tHow" hidden><b>How team coding works</b><ol>
-      <li>The lead collects the videos and builds the codebook, then gives each coder a copy of the project folder (in <code>projects/</code>, or <code>library/</code> and <code>coding_data/</code> for the main project).</li>
+      <li>The lead collects the videos and builds the codebook, then gives each coder a copy of the project folder (in <code>projects/</code>).</li>
       <li>Each coder sets their own name here, turns on blind coding, and codes.</li>
       <li>Each coder clicks <b>Export my coding</b> and sends the file to the lead.</li>
       <li>The lead clicks <b>Import a coder's file</b> for each one, then compares coders in Analyze &gt; Intercoder reliability.</li></ol></div>
@@ -2915,7 +2919,7 @@ async function renderCollectNotes() {
   const ok = c.platforms[C.plat];
   const warn = [];
   if (!Object.keys(c.platforms).length) warn.push("The Collect tab couldn't load" + (c.error ? " (" + c.error + ")" : "") + ". Coding still works.");
-  else if (!ok) warn.push("The video downloader isn't installed yet. Quit Coding Desk and start it with coding.command (Mac) or coding.bat (Windows): the first start installs it, which takes about a minute.");
+  else if (!ok) warn.push("The video downloader isn't installed yet. Quit Coding Desk and start it with Coding Desk.app (Mac) or Start on Windows.bat (Windows): the first start installs it, which takes about a minute.");
   else {
     try { const i = await api("/api/collect/" + C.plat + "/info"); (i.warnings || []).forEach(w => warn.push(w));
           $("cFolder").title = i.folder; $("cWhere").textContent = "Downloader version " + i.yt_dlp; } catch (e) {}
@@ -3006,7 +3010,13 @@ $("projSel").onchange = async e => {
     if (val === "__new") {
       const name = prompt("Name the new project (it gets its own videos and coding):");
       if (!name || !name.trim()) { e.target.value = cur; return; }
-      await api("/api/project", { create:name });
+      let location = "";
+      if (confirm("Store \u201c" + name.trim() + "\u201d somewhere you choose?\n\nOK: pick a folder.\nCancel: keep it in Coding Desk's projects folder.")) {
+        const r = await api("/api/pick-folder", { prompt:"Choose where to store the project \u201c" + name.trim() + "\u201d" });
+        if (!r.path) { e.target.value = cur; return; }
+        location = r.path;
+      }
+      await api("/api/project", { create:name, location });
     } else await api("/api/project", { open:val });
     try { localStorage.removeItem("cd_last"); } catch (err) {}
     location.reload();
@@ -3202,7 +3212,7 @@ class Handler(BaseHTTPRequestHandler):
             if not col:
                 return self._json({"error": "collector not available"}, 404)
             if not col.available():
-                return self._json({"error": "The downloader (yt-dlp) isn't installed. Quit and start Coding Desk with coding.command / coding.bat, which installs it."}, 400)
+                return self._json({"error": "The downloader (yt-dlp) isn't installed. Quit and start Coding Desk with Coding Desk.app / Start on Windows.bat, which installs it."}, 400)
             if m[2] == "start":
                 try:
                     code, out = col.start(body)
@@ -3218,7 +3228,7 @@ class Handler(BaseHTTPRequestHandler):
             if any(c.busy() for c in COLLECTORS.values()):
                 return self._json({"error": "A collection is still running. Wait for it to finish (or stop it) before switching projects."}, 409)
             try:
-                pid = create_project(str(body.get("create", ""))) if body.get("create") is not None else str(body.get("open", "main"))
+                pid = create_project(str(body.get("create", "")), str(body.get("location") or "")) if body.get("create") is not None else str(body.get("open", "main"))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
             set_project(pid)
@@ -3324,6 +3334,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"props": vals})
             if path == "/api/settings":
                 s = state["settings"]
+                if "library_path" in body and str(body["library_path"]).strip() != (s.get("library_path") or "") \
+                        and any(c.busy() for c in COLLECTORS.values()):
+                    return self._json({"error": "A collection is still running. Wait for it to finish (or stop it) before changing the videos folder."}, 409)
                 for k, v in body.items():
                     if k in SETTING_RULES:
                         if v in SETTING_RULES[k]:
@@ -3343,6 +3356,7 @@ class Handler(BaseHTTPRequestHandler):
                         s[k] = str(v).strip()[:300]
                         if k == "coder_name":           # "coder a" is the same person as "Coder A": keep the existing spelling
                             s[k] = next((c["coder"] for c in team_summary()["coders"] if c["coder"].lower() == s[k].lower()), s[k])
+                point_collectors()
                 save_state()
                 root = library_root()
                 return self._json({"settings": s, "library_path": str(root), "library_exists": root.is_dir(),
@@ -3423,20 +3437,35 @@ def _app_settings() -> dict:
         return {}
 
 
+def _project_paths() -> dict:
+    """Projects stored outside Coding Desk's projects/ folder: {id: folder}, kept in the app settings."""
+    return {k: v for k, v in (_app_settings().get("project_paths") or {}).items() if isinstance(v, str)}
+
+
 def _project_folder(pid: str) -> Path:
-    return ROOT if pid == "main" else PROJECTS_DIR / pid
+    if pid == "main":
+        return MAIN_DIR
+    return Path(_project_paths()[pid]) if pid in _project_paths() else PROJECTS_DIR / pid
 
 
 def list_projects() -> list:
     out = [{"id": "main", "name": _app_settings().get("main_name") or "Main project"}]
     if PROJECTS_DIR.is_dir():
         for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.name.lower()):
-            if d.is_dir() and not d.name.startswith(".") and re.fullmatch(r"[a-z0-9_]{1,40}", d.name):
+            if d.is_dir() and d.name != "main" and not d.name.startswith(".") and re.fullmatch(r"[a-z0-9_]{1,40}", d.name):
                 try:
                     name = json.loads((d / "project.json").read_text(encoding="utf-8")).get("name") or d.name
                 except Exception:
                     name = d.name
                 out.append({"id": d.name, "name": str(name)[:80]})
+    for pid, folder in sorted(_project_paths().items()):
+        d = Path(folder)
+        if pid not in {p["id"] for p in out} and (d / "project.json").is_file():
+            try:
+                name = json.loads((d / "project.json").read_text(encoding="utf-8")).get("name") or pid
+            except Exception:
+                name = pid
+            out.append({"id": pid, "name": str(name)[:80], "folder": str(d)})
     return out
 
 
@@ -3445,7 +3474,7 @@ def set_project(pid: str, remember: bool = True):
     """Open a project: point the data files and the video library at its folders, and load its coding.
     remember=False (CD_PROJECT=... at startup) opens it without making it the one that opens next time."""
     global PROJECT, DATA_DIR, DATA_FILE, NOTES_FILE, CODEBOOK_FILE, VIDEOS_FILE, OLD_EXPORTS, LIBRARY_DIR, EXPORT_PROBLEM, CODEBOOK_LOG_FILE
-    if pid != "main" and not (PROJECTS_DIR / pid).is_dir():
+    if pid != "main" and not _project_folder(pid).is_dir():
         pid = "main"
     base = _project_folder(pid)
     PROJECT = pid
@@ -3459,8 +3488,7 @@ def set_project(pid: str, remember: bool = True):
     EXPORT_PROBLEM = ""
     with lock:
         load_state()
-    for col in COLLECTORS.values():
-        col.set_home(LIBRARY_DIR)
+    point_collectors()
     if remember:
         try:
             a = _app_settings(); a["project"] = pid
@@ -3469,7 +3497,7 @@ def set_project(pid: str, remember: bool = True):
             pass
 
 
-def create_project(name: str) -> str:
+def create_project(name: str, location: str = "") -> str:
     """A new, empty project. It starts with the current project's settings (your name, metadata, empty-value choices)
     and the starter codebook."""
     name = re.sub(r"\s+", " ", name).strip()[:80]
@@ -3481,6 +3509,15 @@ def create_project(name: str) -> str:
     while pid in taken or pid == "main":
         pid, n = f"{base}_{n}", n + 1
     d = PROJECTS_DIR / pid
+    if location:                                      # stored somewhere the researcher chose
+        parent = Path(location).expanduser()
+        if not parent.is_dir():
+            raise ValueError("That folder doesn't exist: " + str(parent))
+        d, n = parent / pid, 2
+        while d.exists():
+            d, n = parent / f"{pid}_{n}", n + 1
+        a = _app_settings(); a.setdefault("project_paths", {})[pid] = str(d)
+        APP_SETTINGS.write_text(json.dumps(a, indent=1), encoding="utf-8")
     (d / "coding_data").mkdir(parents=True, exist_ok=True)
     (d / "library").mkdir(exist_ok=True)
     (d / "project.json").write_text(json.dumps({"name": name}, indent=1), encoding="utf-8")
@@ -3490,15 +3527,27 @@ def create_project(name: str) -> str:
     return pid
 
 
+def point_collectors():
+    """New downloads go where the Code tab reads videos from: Settings > Videos folder, or the project's library."""
+    root = library_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return                                       # an unreachable folder: keep the last one that worked
+    for col in COLLECTORS.values():
+        col.set_home(root)
+
+
 def collect_status() -> dict:
     root = library_root()
     return {"platforms": {k: c.available() for k, c in COLLECTORS.items()}, "error": COLLECT_ERROR,
-            "library": str(LIBRARY_DIR), "reads_library": root.resolve() == LIBRARY_DIR.resolve()}
+            "library": str(root), "reads_library": True}      # downloads always go where the Code tab reads from
 
 
 def main():
     forced = os.environ.get("CD_PROJECT")
-    set_project(forced or _app_settings().get("project") or "main", remember=not forced)
+    first = "mock_study" if (PROJECTS_DIR / "mock_study").is_dir() else "main"     # a fresh download opens the mock study
+    set_project(forced or _app_settings().get("project") or first, remember=not forced)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     url = f"http://{HOST}:{PORT}/"
@@ -3509,7 +3558,7 @@ def main():
     if not COLLECTORS:
         print("Collect tab unavailable:", COLLECT_ERROR)
     elif not all(c.available() for c in COLLECTORS.values()):
-        print("Collect tab: the downloader (yt-dlp) isn't installed. Start with coding.command / coding.bat to install it.")
+        print("Collect tab: the downloader (yt-dlp) isn't installed. Start with Coding Desk.app / Start on Windows.bat to install it.")
     else:
         for w in COLLECTORS["youtube"].ENV_WARNINGS:
             print("YouTube WARNING:", w)

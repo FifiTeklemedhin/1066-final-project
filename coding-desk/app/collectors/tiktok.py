@@ -35,7 +35,7 @@ except ImportError:          # Coding Desk still runs; the Collect tab explains 
     yt_dlp = None
 
 APP_DIR = Path(__file__).resolve().parent.parent
-ROOT = APP_DIR / "library" / "tiktok"       # videos sit in ROOT/<creator>/ next to the spreadsheets
+ROOT = APP_DIR.parent / "projects" / "main" / "library" / "tiktok"   # replaced by set_home(); videos sit in ROOT/<creator>/
 OUT = ROOT
 CSV_PATH = ROOT / "metadata.csv"
 COMMENTS_CSV = ROOT / "comments.csv"
@@ -521,7 +521,7 @@ def run_job(job):
             for t in targets:
                 if job["cancel"]:
                     break
-                job["current"] = t.get("url") or t.get("webpage_url") or url
+                job["current"] = t.get("webpage_url") or t.get("url") or url      # the page link, not the temporary video-file address
                 collect_one(job, t, opts)
                 job["done"] += 1
                 time.sleep(max(0, opts.get("delay", 3) * 0.5))

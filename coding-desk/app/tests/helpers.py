@@ -29,7 +29,7 @@ def load_app(tmp: Path, corpus_videos: int = 0, seed: int = 7):
     spec = importlib.util.spec_from_file_location(f"coding_desk_test_{_n}", APP / "coding_desk.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    m.ROOT, m.PROJECTS_DIR, m.APP_SETTINGS = tmp, tmp / "projects", tmp / "app_settings.json"
+    m.ROOT, m.PROJECTS_DIR, m.APP_SETTINGS, m.MAIN_DIR = tmp, tmp / "projects", tmp / "app_settings.json", tmp
     m.schedule_exports = lambda *a, **k: m.write_exports()
     m.set_project("main", remember=False)
     return m

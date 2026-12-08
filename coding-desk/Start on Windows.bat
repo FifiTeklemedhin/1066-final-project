@@ -1,7 +1,7 @@
 @echo off
 REM Double-click me (Windows). Starts Coding Desk: collect TikTok and YouTube videos, then code them.
 REM The first start installs the video downloader (about a minute); later starts are instant.
-cd /d "%~dp0"
+cd /d "%~dp0app"
 where python >nul 2>nul
 if errorlevel 1 (
   echo Python 3.10 or newer is needed. Install it from https://www.python.org/downloads/ ^(tick "Add python.exe to PATH"^), then double-click this again.
@@ -30,7 +30,7 @@ if not exist .venv (
   set FIRST_RUN=1
 )
 call .venv\Scripts\activate.bat
-python -c "import yt_dlp" 2>nul
+.venv\Scripts\python -c "import yt_dlp" 2>nul
 if errorlevel 1 set FIRST_RUN=1
 if "%FIRST_RUN%"=="1" goto install
 echo.
@@ -39,9 +39,9 @@ choice /c YN /t 10 /d N /m "Check now (Y) or skip (N, automatic after 10 seconds
 if errorlevel 2 goto run
 :install
 echo Installing / updating the video downloader ^(this can take a minute^)...
-pip install -q --upgrade -r requirements.txt || pip install -q --upgrade "yt-dlp[default]>=2026.1.1" imageio-ffmpeg
+.venv\Scripts\python -m pip install -q --upgrade -r requirements.txt || .venv\Scripts\python -m pip install -q --upgrade "yt-dlp[default]>=2026.1.1" imageio-ffmpeg
 :run
-python -c "import imageio_ffmpeg" 2>nul
-if errorlevel 1 pip install -q imageio-ffmpeg
-python coding_desk.py
+.venv\Scripts\python -c "import imageio_ffmpeg" 2>nul
+if errorlevel 1 .venv\Scripts\python -m pip install -q imageio-ffmpeg
+.venv\Scripts\python coding_desk.py
 pause

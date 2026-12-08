@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
 Build "Coding Desk.app" (macOS): a double-clickable app that starts Coding Desk with no Terminal window.
-Run from coding-desk/:   python3 tools/make_app.py
-It writes coding-desk/Coding Desk.app. Keep the app inside the coding-desk folder (it runs the code next to it).
+Run from coding-desk/app/:   python3 tools/make_app.py
+It writes coding-desk/Coding Desk.app. Keep the app inside the coding-desk folder (it runs the code in app/).
 
 The app needs Python 3.10+ on the Mac (python.org's installer). On first launch it installs the video downloader
-into coding-desk/.venv (about a minute, with a notification), then refreshes it every two weeks.
+into coding-desk/app/.venv (about a minute, with a notification), then refreshes it every two weeks.
 """
 import math
 import os
@@ -17,8 +17,8 @@ import tempfile
 import zlib
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent.parent
-BUNDLE = APP_DIR / "Coding Desk.app"
+APP_DIR = Path(__file__).resolve().parent.parent        # coding-desk/app
+BUNDLE = APP_DIR.parent / "Coding Desk.app"            # coding-desk/Coding Desk.app
 
 LAUNCHER = r'''#!/bin/bash
 # Coding Desk.app: find Python 3.10+, then hand over to tools/launch_app.py, which does the rest. (macOS lets Python,
@@ -38,7 +38,7 @@ if [ -z "$PY" ]; then
   case "$r" in *"Get Python"*) open "https://www.python.org/downloads/" ;; esac
   exit 1
 fi
-"$PY" "$DIR/tools/launch_app.py" >>"$LOG" 2>&1
+"$PY" "$DIR/app/tools/launch_app.py" >>"$LOG" 2>&1
 rc=$?
 if [ $rc -ne 0 ] && tail -5 "$LOG" | grep -q "Operation not permitted"; then
   r="$(dialog "macOS isn't letting Coding Desk read its folder (it's in a protected place like Desktop or Documents).\n\nAllow Python in System Settings > Privacy & Security > Files and Folders, or move the coding-desk folder to your home folder." '"Open Privacy Settings", "OK"')"

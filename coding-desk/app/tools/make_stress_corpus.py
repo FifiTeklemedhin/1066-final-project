@@ -175,13 +175,13 @@ def main():
     ap.add_argument("--out", help="project folder to write (default: projects/stress_test); the tests use a temporary one")
     ap.add_argument("--no-media", action="store_true", help="empty placeholder .mp4 files instead of playable clips (fast; no ffmpeg)")
     args = ap.parse_args()
-    build(args.videos, args.seed, Path(args.out) if args.out else APP / "projects" / PID, media=not args.no_media)
+    build(args.videos, args.seed, Path(args.out) if args.out else APP.parent / "projects" / PID, media=not args.no_media)
 
 
 def build(n_videos=400, seed=1066, base=None, media=True, quiet=False):
     """Write a synthetic project to `base`. Returns a summary dict (also used by the tests)."""
     rng = random.Random(seed)
-    base = Path(base or APP / "projects" / PID)
+    base = Path(base or APP.parent / "projects" / PID)
     ff = None
     if media:
         try:

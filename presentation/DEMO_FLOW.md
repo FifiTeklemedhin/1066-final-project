@@ -47,7 +47,7 @@ Each part answers one piece of the problem slide: collecting, coding, comparing.
 ## Before you present (checklist)
 
 - [ ] **Open Coding Desk.app** (in the coding-desk folder; quit any older copy first with the **Quit** button next to Settings) so it runs the latest version.
-- [ ] Project menu (top left) shows **Main project**, coding as **Coder A**. **Team** → blind coding **off** (so the Schumer video shows both coders' notes, each tagged).
+- [ ] Project menu (top left) shows **Mock study**, coding as **Coder A**. **Team** → blind coding **off** (so the Schumer video shows both coders' notes, each tagged).
 - [ ] Open the app once before presenting so the welcome tour doesn't pop up mid-demo (or press Skip).
 - [ ] Pick the YouTube link for step 1: a short (under 1 minute) that **isn't already collected**. Test it once at home on the same Wi-Fi.
 - [ ] Browser zoomed to about 125%, full screen, other tabs closed.
