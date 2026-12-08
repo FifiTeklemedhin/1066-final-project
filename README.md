@@ -22,7 +22,9 @@ Coding Desk makes that loop fast: watch, pause, tag, and every tag lands in a sp
 - **Mac:** double-click `coding-desk/Coding Desk.app`.
 - **Windows:** double-click `coding-desk/Start on Windows.bat`.
 
-You need Python 3.10 or newer. The first launch installs the video downloader, which takes about a minute. It opens the **Mock study** project, so there is coded data to look at right away. The full user guide is in [coding-desk/README.md](coding-desk/README.md).
+You need Python 3.10 or newer. The first launch installs the video downloader, which takes about a minute. It opens the **Mock study** project, so there is coded data to look at right away. For YouTube you also need [Node.js](https://nodejs.org) (the LTS installer); the Collect tab tells you if it's missing.
+
+**📖 How to use it: [User manual](coding-desk/USER_MANUAL.md)**, a walkthrough of every feature, with screenshots.
 
 ## What's where
 
@@ -33,7 +35,7 @@ presentation/              slide deck and demo flow
 coding-desk/               the app: everything a user needs is at this level
 ├── Coding Desk.app        Mac: double-click to start
 ├── Start on Windows.bat   Windows: double-click to start
-├── README.md              user guide
+├── USER_MANUAL.md         how to use every feature (screenshots in manual-images/)
 ├── projects/              your work: each project has its own videos (library/) and coding (coding_data/)
 │   └── mock_study/        test data for trying the app (see MOCK_STUDY.md inside)
 └── app/                   the program; users never need to open it
