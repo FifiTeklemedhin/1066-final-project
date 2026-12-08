@@ -1998,7 +1998,7 @@ INDEX_HTML = r'''<!doctype html>
       <label class="fld2"><span>Your name</span><input type="text" id="mName" placeholder="Written on every note you code"></label>
     </div>
     <div class="fld2"><span>Which information should come with each video?</span>
-      <small>Your picks appear in the "This video" tab and become columns in videos.csv, your one-row-per-video spreadsheet. You can change them any time with the Metadata button.</small></div>
+      <small>Your picks appear in the "This video" tab and become columns in videos.csv, your one-row-per-video spreadsheet. You can change them any time in Settings &gt; Metadata.</small></div>
     <div class="presets"><button type="button" id="pRec">Recommended</button><button type="button" id="pMin">Minimal</button><button type="button" id="pAll">Everything</button><button type="button" id="pNone">Clear all</button><small id="metaCount" style="color:var(--muted)"></small></div>
     <div id="metaList"></div>
   </div>

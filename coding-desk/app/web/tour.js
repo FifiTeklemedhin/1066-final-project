@@ -83,7 +83,7 @@
       : st.last ? `<button type="button" data-a="back">Back</button><button type="button" class="pri" data-a="done">Done</button>`
       : `<button type="button" class="skip" data-a="skip">Skip tour</button>${k > 1 ? `<button type="button" data-a="back">Back</button>` : ""}<button type="button" class="${st.click ? "" : "pri"}" data-a="next">Next</button>`;
     tip.innerHTML = `${st.center ? `<div class="big">\u{1F3AC}</div>` : ""}<div class="tt">${st.title}</div><p class="tx">${typeof st.text === "function" ? st.text() : st.text}</p>${st.act ? `<p class="do">${st.act}</p>` : ""}
-      <div class="bar"><span class="dots" aria-label="Step ${k} of ${real}">${dots}</span>${btns}</div>${st.center ? "" : `<div class="tour-arrow"></div>`}`;
+      <div class="tour-bar"><span class="dots" aria-label="Step ${k} of ${real}">${dots}</span>${btns}</div>${st.center ? "" : `<div class="tour-arrow"></div>`}`;
     const pri = tip.querySelector(".pri"); if (pri) setTimeout(() => pri.focus({ preventScroll: true }), 50);
   }
 
