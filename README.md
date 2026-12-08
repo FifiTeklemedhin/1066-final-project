@@ -6,10 +6,6 @@ A free, local app for qualitative researchers who study short social-media video
 2. **Code**: watch a video, pause, type a note, and tag the moment with codes from a nested codebook.
 3. **Analyze**: code frequencies, comparisons across groups, co-occurrence, inter-coder agreement and text analysis of transcripts, all exported as spreadsheets ready for R, Stata or Excel.
 
-Everything stays on the researcher's computer. Nothing is uploaded.
-
-CS 1066 final project.
-
 ## New to research? What "coding" means
 
 "Coding" here has nothing to do with programming. In social science, **coding** means labeling pieces of qualitative data (videos, interviews, text) with short category names, so that messy material can be counted and compared.
