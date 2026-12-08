@@ -66,11 +66,13 @@ I also tested by hand in Chrome on macOS: collecting from TikTok and YouTube, co
 
 ## Known limitations
 
-- **Agreement is per video, not per moment.** Intercoder reliability asks whether both coders used a code somewhere in a video. It doesn't match notes made at different seconds, so it can't tell whether two coders tagged the same moment.
-- **The mock study is not research.** The coding in the Mock study was written to test the app; it is not a finding.
 - **Collecting depends on the platforms.** TikTok often blocks automated downloads, and both sites change without notice. The app updates its downloader and lists what to try, but some downloads will still fail.
 - **Windows has no app yet.** On Windows you start Coding Desk from `Start on Windows.bat`, which shows a command window; only the Mac has a double-click app. I tested mainly on macOS.
-- **"Finished only" uses the first coder.** In Analyze, the "Finished only" filter uses the status of the video's first coder, not each coder's own.
+- **Minor UI Adjustments and Bugs Remain**
+  - The buttons on the demo for instance are slightly out of the box. These are small UI fixes that are a little finicky even after several prompts. I made sure they don't impact actual functionality to the best of my ability with the time I had after building out core features.
+  - **"Finished only" uses the first coder.** In Analyze, the "Finished only" filter uses the status of the video's first coder, not each coder's own.
+### Research
+-  **Agreement is per video, not per moment.** Intercoder reliability asks whether both coders used a code somewhere in a video. It doesn't match notes made at different seconds, so it can't tell whether two coders tagged the same moment.
 - **Charts are leads, not tests.** Distinctive words and code networks show patterns to look into; they are not significance tests.
 
 ## Next steps
@@ -95,4 +97,4 @@ I also tested by hand in Chrome on macOS: collecting from TikTok and YouTube, co
 ## Links
 
 - Journals: [1](journals/Journal01.md), [2](journals/Journal02.md), [3](journals/Journal03.md)
-- Presentation and demo flow: [presentation/DEMO_FLOW.md](presentation/DEMO_FLOW.md)
+- [Presentation](https://drive.google.com/drive/folders/1ZpRqFsLxgcXEI5t7BVjGzjPEQPtXeu1N?usp=sharing)
